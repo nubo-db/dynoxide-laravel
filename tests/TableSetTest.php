@@ -29,7 +29,7 @@ final class TableSetTest extends PHPUnitTestCase
         $tables = new TableSet($this->client($mock));
 
         // The first set-up knows no tables, so there's nothing to list.
-        $mock->append(new Result([]));
+        $mock->append(new Result([]), self::active());
         $tables->create(self::definitions());
 
         // The next: the table is listed, on the second page, so it isn't
@@ -38,7 +38,7 @@ final class TableSetTest extends PHPUnitTestCase
         $mock->append(new Result(['TableNames' => ['cache']]));
         $tables->create(self::definitions());
 
-        $this->assertSame(['CreateTable', 'ListTables', 'ListTables'], $this->sent);
+        $this->assertSame(['CreateTable', 'DescribeTable', 'ListTables', 'ListTables'], $this->sent);
         $this->assertSame(['cache' => 1], $tables->created());
     }
 
@@ -46,15 +46,30 @@ final class TableSetTest extends PHPUnitTestCase
     {
         $mock = new MockHandler();
         $tables = new TableSet($this->client($mock));
-        $mock->append(new Result([]));
+        $mock->append(new Result([]), self::active());
         $tables->create(self::definitions());
 
         // A test deleted it.
-        $mock->append(new Result(['TableNames' => []]), new Result([]));
+        $mock->append(new Result(['TableNames' => []]), new Result([]), self::active());
         $tables->create(self::definitions());
 
-        $this->assertSame(['CreateTable', 'ListTables', 'CreateTable'], $this->sent);
+        $this->assertSame(['CreateTable', 'DescribeTable', 'ListTables', 'CreateTable', 'DescribeTable'], $this->sent);
         $this->assertSame(['cache' => 2], $tables->created());
+    }
+
+    /**
+     * A server with strict timing holds a new table in CREATING until it has
+     * been described, and refuses writes to it until then.
+     */
+    public function test_a_table_it_creates_is_described_until_it_is_active(): void
+    {
+        $mock = new MockHandler();
+        $tables = new TableSet($this->client($mock));
+        $mock->append(new Result([]), new Result(['Table' => ['TableStatus' => 'CREATING']]), self::active());
+
+        $tables->create(self::definitions());
+
+        $this->assertSame(['CreateTable', 'DescribeTable', 'DescribeTable'], $this->sent);
     }
 
     /**
@@ -88,6 +103,11 @@ final class TableSetTest extends PHPUnitTestCase
                 return $mock($command, $request);
             },
         ]);
+    }
+
+    private static function active(): Result
+    {
+        return new Result(['Table' => ['TableStatus' => 'ACTIVE']]);
     }
 
     private static function definitions(): TableDefinitions

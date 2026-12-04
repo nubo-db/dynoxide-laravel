@@ -13,7 +13,8 @@
   older than Dynoxide 1.9.0, which doesn't have the flag.
 - **`strictTiming` in `dynoxideOptions()`** reaches the tests' server, with
   `nubo-db/dynoxide` 1.9.0, including on a ParaTest worker that gets a
-  database file of its own.
+  database file of its own. The trait describes each table it creates until
+  it's `ACTIVE`, so a test can write to it at once.
 
 ### Changed
 

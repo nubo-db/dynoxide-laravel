@@ -191,8 +191,9 @@ refused, since each of those processes starts a server of its own.
 `strictTiming` makes tables and indexes pass through DynamoDB's `CREATING`,
 `UPDATING` and `DELETING` states, so a test that uses a table before it's
 ready fails as it would against DynamoDB. A state ends once the table has been
-described, which an SDK waiter does. It needs `nubo-db/dynoxide` 1.9.0 and
-Dynoxide 1.9.0 or later, and the tables the trait creates are ready either way:
+described, which an SDK waiter does. The trait waits for the tables it
+creates, so they're `ACTIVE` when a test starts. It needs `nubo-db/dynoxide`
+1.9.0 and Dynoxide 1.9.0 or later:
 
 ```php
 protected function dynoxideOptions(): array
