@@ -28,4 +28,11 @@ return [
     */
     'start_timeout' => env('DYNOXIDE_START_TIMEOUT', 10),
 
+    /*
+    | Whether `php artisan dynoxide:serve` has tables and indexes pass through
+    | DynamoDB's CREATING, UPDATING and DELETING states, as they do in
+    | DynamoDB, rather than being ready at once. Needs Dynoxide 1.9.0 or later.
+    */
+    'strict_timing' => env('DYNOXIDE_STRICT_TIMING', false),
+
 ];

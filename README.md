@@ -188,6 +188,19 @@ exception is the core's `PortInUseException`. Under
 ParaTest, and in a test that runs in a separate process, a fixed port is
 refused, since each of those processes starts a server of its own.
 
+`strictTiming` makes tables and indexes pass through DynamoDB's `CREATING`,
+`UPDATING` and `DELETING` states, so a test that uses a table before it's
+ready fails as it would against DynamoDB. A state ends once the table has been
+described, which an SDK waiter does. It needs `nubo-db/dynoxide` 1.9.0 and
+Dynoxide 1.9.0 or later, and the tables the trait creates are ready either way:
+
+```php
+protected function dynoxideOptions(): array
+{
+    return ['strictTiming' => true];
+}
+```
+
 A process runs one server, so every test case in it must return the same
 options, or the second one fails with an error naming both classes. Put
 `dynoxideOptions()` on the base `TestCase` too.
@@ -332,7 +345,15 @@ The data lives in memory and goes when the command stops. The options are:
 | `--host` | The address to bind to. Defaults to `127.0.0.1`, or `DYNOXIDE_HOST`. |
 | `--db-path` | Keep the data in this file, so it survives a restart. Defaults to `DYNOXIDE_DB_PATH`. |
 | `--timeout` | Seconds to wait for Dynoxide to be ready. Defaults to 10, or `DYNOXIDE_START_TIMEOUT`. |
+| `--strict-timing` | Have tables and indexes pass through `CREATING`, `UPDATING` and `DELETING` as in DynamoDB, rather than being ready at once. Off unless `DYNOXIDE_STRICT_TIMING` is true. Needs Dynoxide 1.9.0 or later. |
 | `--no-tables` | Start without creating the app's tables. |
+
+The first time Dynoxide 1.9.0 or later opens a `--db-path` file an older
+version wrote, it upgrades the file before it's ready. That's usually over in
+well under a second, but a file with millions of secondary index rows can take
+a minute or more. Dynoxide prints a line when it starts an upgrade, and from
+then the command waits for it however long it takes, rather than giving up at
+the timeout.
 
 With Dynoxide 1.8.0 or later, if the port is taken the command says so,
 names the port, and exits with status 4, which is Dynoxide's own. Change the port with `DYNOXIDE_PORT` and

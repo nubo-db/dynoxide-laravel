@@ -2,6 +2,28 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`dynoxide:serve --strict-timing`**, and `strict_timing` in
+  `config/dynoxide.php` (`DYNOXIDE_STRICT_TIMING` in `.env`), pass Dynoxide's
+  `--strict-timing`, so tables and indexes pass through DynamoDB's
+  `CREATING`, `UPDATING` and `DELETING` states rather than being ready at
+  once. The command keeps `DYNOXIDE_STRICT_TIMING` out of the server's
+  environment, so the setting it reads is the only one, and refuses a binary
+  older than Dynoxide 1.9.0, which doesn't have the flag.
+- **`strictTiming` in `dynoxideOptions()`** reaches the tests' server, with
+  `nubo-db/dynoxide` 1.9.0, including on a ParaTest worker that gets a
+  database file of its own.
+
+### Changed
+
+- **`dynoxide:serve` waits for a database upgrade past `--timeout`.** The
+  first time Dynoxide 1.9.0 or later opens a `--db-path` file an older
+  version wrote, it upgrades the file before it's ready, which on a large
+  file can take a minute or more. From Dynoxide's line saying so, the command
+  waits for the server to be ready or to exit, and shows that line straight
+  away rather than once the server is ready.
+
 ## [1.1.0] - 2026-11-20
 
 Needs `nubo-db/dynoxide` 1.8.0 or later, which runs Dynoxide 1.8.0.

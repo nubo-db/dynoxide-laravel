@@ -27,6 +27,7 @@ final class ServeCommand extends Command
         {--port= : The port to listen on [default: config dynoxide.port, 8800]}
         {--db-path= : A database file that keeps data between runs [default: config dynoxide.db_path, or in memory]}
         {--timeout= : Seconds to wait for the server to be ready [default: config dynoxide.start_timeout, 10]}
+        {--strict-timing : Have tables and indexes take time to be ready, as in DynamoDB [default: config dynoxide.strict_timing, off]}
         {--no-tables : Start without creating the app\'s DynamoDB tables}';
 
     protected $description = 'Run Dynoxide in the foreground with the app\'s DynamoDB tables';
@@ -35,6 +36,14 @@ final class ServeCommand extends Command
 
     /** Dynoxide 1.8.0 and later exit with this when the port is taken. */
     private const EXIT_PORT_IN_USE = 4;
+
+    /**
+     * The start of the stderr line Dynoxide 1.9.0 and later print before an
+     * upgrade of the database file, which can outlast the timeout.
+     */
+    private const UPGRADING = 'Dynoxide is upgrading this database';
+
+    private const STRICT_TIMING_SINCE = '1.9.0';
 
     private const POLL_MICROSECONDS = 25_000;
 
@@ -53,9 +62,15 @@ final class ServeCommand extends Command
             $host = $this->host();
             $port = $this->port();
             $timeout = $this->timeout();
+            $strictTiming = $this->strictTiming();
             $dbPath = $this->dbPath();
             $tables = $this->option('no-tables') ? null : TableDefinitions::fromConfig($this->laravel['config']);
             $binary = Dynoxide::locate();
+            if ($strictTiming && version_compare((string) preg_replace('/[-+].*$/', '', $binary->version), self::STRICT_TIMING_SINCE, '<')) {
+                throw new \InvalidArgumentException(
+                    'Strict timing needs Dynoxide ' . self::STRICT_TIMING_SINCE . " or later, and {$binary->describe()} is older.",
+                );
+            }
             $this->schemaFile = $tables === null ? null : $this->writeSchemaFile($tables);
         } catch (DynoxideException|ConfigException|\InvalidArgumentException $e) {
             $this->removeSchemaFile();
@@ -65,13 +80,13 @@ final class ServeCommand extends Command
         }
 
         try {
-            return $this->serve($binary, $host, $port, $timeout, $dbPath);
+            return $this->serve($binary, $host, $port, $timeout, $dbPath, $strictTiming);
         } finally {
             $this->removeSchemaFile();
         }
     }
 
-    private function serve(LocatedBinary $binary, string $host, int $port, float $timeout, ?string $dbPath): int
+    private function serve(LocatedBinary $binary, string $host, int $port, float $timeout, ?string $dbPath, bool $strictTiming): int
     {
         $this->line($binary->describe(), null, OutputInterface::VERBOSITY_VERBOSE);
         if (!$binary->launcherFlags) {
@@ -87,7 +102,15 @@ final class ServeCommand extends Command
         // and the operating system closes it, which is what takes the server
         // down after a kill.
         $this->stdin = new InputStream();
-        $this->process = new Process($this->serverArguments($binary, $host, $port, $dbPath), null, null, $this->stdin, null);
+        // The server would also read DYNOXIDE_STRICT_TIMING from its
+        // environment. It's left out, so the command's setting is the only one.
+        $this->process = new Process(
+            $this->serverArguments($binary, $host, $port, $dbPath, $strictTiming),
+            null,
+            ['DYNOXIDE_STRICT_TIMING' => false],
+            $this->stdin,
+            null,
+        );
 
         $this->trap(fn (): array => [SIGINT, SIGTERM, SIGHUP], function () use ($binary): void {
             $this->stop($binary);
@@ -157,7 +180,7 @@ final class ServeCommand extends Command
      *
      * @return list<string>
      */
-    private function serverArguments(LocatedBinary $binary, string $host, int $port, ?string $dbPath): array
+    private function serverArguments(LocatedBinary $binary, string $host, int $port, ?string $dbPath, bool $strictTiming): array
     {
         $arguments = [$binary->path, 'serve', "--host={$host}", "--port={$port}"];
         if ($this->schemaFile !== null) {
@@ -165,6 +188,9 @@ final class ServeCommand extends Command
         }
         if ($dbPath !== null) {
             $arguments[] = "--db-path={$dbPath}";
+        }
+        if ($strictTiming) {
+            $arguments[] = '--strict-timing';
         }
         if ($binary->launcherFlags) {
             $arguments[] = '--exit-with-parent';
@@ -182,6 +208,11 @@ final class ServeCommand extends Command
      * the command's ready line replaces. Returns null if the server exited
      * first, after passing on what it wrote.
      *
+     * Once a line starts "Dynoxide is upgrading this database", the timeout
+     * stops counting: the server prints its ready line when the upgrade is
+     * done, or exits. What it wrote up to then is passed on straight away,
+     * so the line saying why the wait has no limit is shown.
+     *
      * @return array{endpoint: string, host: string}|null
      */
     private function waitUntilReady(LocatedBinary $binary, float $timeout): ?array
@@ -192,10 +223,21 @@ final class ServeCommand extends Command
         $stdout = '';
         $stderr = '';
         $listening = null;
+        $upgrading = false;
 
         while (true) {
             $stdout .= $process->getIncrementalOutput();
             $stderr .= $process->getIncrementalErrorOutput();
+
+            if (!$upgrading && preg_match('/(?:^|\n)' . preg_quote(self::UPGRADING, '/') . '/', $stderr) === 1) {
+                $upgrading = true;
+                // An older binary, which needs its listening line read from
+                // this buffer, never prints the line.
+                if ($binary->launcherFlags) {
+                    $this->writeRaw($this->withoutListeningLine($stderr), error: true);
+                    $stderr = '';
+                }
+            }
 
             if ($binary->launcherFlags) {
                 $end = strpos($stdout, "\n");
@@ -226,7 +268,7 @@ final class ServeCommand extends Command
 
                 return null;
             }
-            if (microtime(true) >= $deadline) {
+            if (!$upgrading && microtime(true) >= $deadline) {
                 $this->writeRaw($stderr, error: true);
 
                 throw new \RuntimeException(sprintf(
@@ -451,6 +493,28 @@ final class ServeCommand extends Command
         }
 
         return $seconds;
+    }
+
+    /** The --strict-timing flag, or else the config, which .env sets as true, false, 1 or 0. */
+    private function strictTiming(): bool
+    {
+        if ($this->option('strict-timing') === true) {
+            return true;
+        }
+        $value = $this->laravel['config']->get('dynoxide.strict_timing');
+        if ($value === null || (is_string($value) && trim($value) === '')) {
+            return false;
+        }
+        $strict = is_bool($value) || is_int($value) || is_string($value)
+            ? filter_var($value, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE)
+            : null;
+        if ($strict === null) {
+            throw new \InvalidArgumentException(
+                'Strict timing (--strict-timing, or DYNOXIDE_STRICT_TIMING) must be true or false, not ' . var_export($value, true) . '.',
+            );
+        }
+
+        return $strict;
     }
 
     /**

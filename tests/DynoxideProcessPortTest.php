@@ -41,6 +41,20 @@ final class DynoxideProcessPortTest extends PHPUnitTestCase
         $this->assertSame('/tmp/app.db-3', $options->dbPath);
     }
 
+    public function test_every_other_option_is_kept_when_the_worker_gets_its_own_database_file(): void
+    {
+        $this->setEnv('PARATEST', '1');
+        $this->setEnv('TEST_TOKEN', '3');
+        $forThisWorker = new \ReflectionMethod(DynoxideProcess::class, 'forThisWorker');
+        $log = static function (string $line): void {
+        };
+        $given = new Options(binary: '/opt/dynoxide', dbPath: '/tmp/app.db', schema: '/tmp/schema.json', startTimeout: 30.0, log: $log, strictTiming: true);
+
+        $options = $forThisWorker->invoke(null, $given);
+
+        $this->assertEquals(['dbPath' => '/tmp/app.db-3'] + get_object_vars($given), get_object_vars($options));
+    }
+
     /** @return iterable<string, array{array<string, mixed>}> */
     public static function fixedPortOptions(): iterable
     {

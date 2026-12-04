@@ -22,6 +22,13 @@ final class ServeCommandInProcessTest extends TestCase
 {
     private const FAKE = __DIR__ . '/Fixtures/fake-dynoxide';
 
+    /**
+     * What the engine writes to stderr before it upgrades a database an
+     * older Dynoxide wrote.
+     */
+    private const UPGRADING = 'Dynoxide is upgrading this database into the layout this version reads. A large '
+        . 'database can take a while, and nothing else can use it until this is done.';
+
     /** @var array<string, string|false> */
     private array $savedEnv = [];
 
@@ -319,6 +326,107 @@ final class ServeCommandInProcessTest extends TestCase
         );
     }
 
+    /**
+     * From the line saying the server is upgrading its database, the
+     * command waits for it however long that takes, and shows the line
+     * straight away rather than once it's ready.
+     */
+    #[Group('posix')]
+    public function test_a_server_upgrading_its_database_is_waited_for_past_the_timeout(): void
+    {
+        $this->useFake(['FAKE_DYNOXIDE_STDERR' => self::UPGRADING, 'FAKE_DYNOXIDE_DELAY' => '1.5']);
+        $started = microtime(true);
+
+        $this->artisan('dynoxide:serve', ['--port' => self::freePort(), '--timeout' => '0.5', '--no-tables' => true])
+            ->expectsOutputToContain('Dynoxide is upgrading this database')
+            ->expectsOutputToContain('Dynoxide running on')
+            ->assertSuccessful();
+
+        $this->assertGreaterThanOrEqual(1.5, microtime(true) - $started);
+    }
+
+    #[Group('posix')]
+    public function test_only_a_line_that_starts_that_way_stops_the_timeout(): void
+    {
+        $this->useFake(['FAKE_DYNOXIDE_STDERR' => 'note: ' . self::UPGRADING, 'FAKE_DYNOXIDE_DELAY' => '1.5']);
+
+        $this->artisan('dynoxide:serve', ['--port' => self::freePort(), '--timeout' => '0.5', '--no-tables' => true])
+            ->expectsOutputToContain("wasn't ready within 0.5 seconds")
+            ->assertFailed();
+    }
+
+    #[Group('posix')]
+    public function test_a_server_that_exits_while_upgrading_passes_its_status_through(): void
+    {
+        $this->useFake(['FAKE_DYNOXIDE_MODE' => 'exit:1', 'FAKE_DYNOXIDE_STDERR' => self::UPGRADING, 'FAKE_DYNOXIDE_DELAY' => '0.8']);
+
+        $this->artisan('dynoxide:serve', ['--port' => 8899, '--timeout' => '0.3', '--no-tables' => true])
+            ->expectsOutputToContain('Dynoxide is upgrading this database')
+            ->expectsOutputToContain('Dynoxide exited with status 1 before it was ready.')
+            ->assertExitCode(1);
+    }
+
+    /** @return iterable<string, array{array<string, mixed>, mixed, bool}> */
+    public static function strictTimingSettings(): iterable
+    {
+        yield 'neither' => [[], null, false];
+        yield 'the option' => [['--strict-timing' => true], null, true];
+        yield 'the config' => [[], true, true];
+        yield 'the config from .env' => [[], 'true', true];
+        yield 'the config off' => [[], 'false', false];
+        yield 'the config empty' => [[], '', false];
+    }
+
+    /**
+     * The command passes --strict-timing or not, and keeps the server from
+     * reading DYNOXIDE_STRICT_TIMING itself, so the setting it shows is the
+     * one the server gets.
+     *
+     * @param array<string, mixed> $options
+     */
+    #[Group('posix')]
+    #[DataProvider('strictTimingSettings')]
+    public function test_strict_timing_is_passed_only_when_asked_for(array $options, mixed $config, bool $passed): void
+    {
+        $record = sys_get_temp_dir() . '/dynoxide-record-' . bin2hex(random_bytes(6)) . '.json';
+        $this->useFake(['FAKE_DYNOXIDE_RECORD' => $record, 'FAKE_DYNOXIDE_VERSION' => '1.9.0']);
+        $this->setEnv('DYNOXIDE_STRICT_TIMING', '1');
+        config(['dynoxide.strict_timing' => $config]);
+
+        try {
+            [$status, $output] = $this->serve($options + ['--port' => self::freePort(), '--no-tables' => true]);
+            $recorded = json_decode((string) file_get_contents($record), true);
+        } finally {
+            @unlink($record);
+        }
+
+        $this->assertSame(0, $status, $output);
+        $this->assertSame($passed, in_array('--strict-timing', $recorded['args'], true));
+        $this->assertFalse($recorded['strictTimingEnv']);
+    }
+
+    public function test_a_strict_timing_that_is_not_true_or_false_fails(): void
+    {
+        config(['dynoxide.strict_timing' => 'sometimes']);
+        // Never reached once the setting is checked, but without that check
+        // a server that never gets ready can't keep the test waiting.
+        $this->useFake(['FAKE_DYNOXIDE_MODE' => 'never']);
+
+        $this->artisan('dynoxide:serve', ['--port' => 8899, '--timeout' => '1', '--no-tables' => true])
+            ->expectsOutputToContain("Strict timing (--strict-timing, or DYNOXIDE_STRICT_TIMING) must be true or false, not 'sometimes'.")
+            ->assertFailed();
+    }
+
+    #[Group('posix')]
+    public function test_strict_timing_with_a_binary_older_than_1_9_0_fails_saying_so(): void
+    {
+        $this->useFake(['FAKE_DYNOXIDE_VERSION' => '1.8.2']);
+
+        $this->artisan('dynoxide:serve', ['--port' => 8899, '--strict-timing' => true, '--no-tables' => true])
+            ->expectsOutputToContain('Strict timing needs Dynoxide 1.9.0 or later, and Dynoxide 1.8.2')
+            ->assertFailed();
+    }
+
     #[Group('posix')]
     public function test_the_servers_own_exit_status_is_passed_through(): void
     {
@@ -441,7 +549,15 @@ final class ServeCommandInProcessTest extends TestCase
     /** @param array<string, string> $env */
     private function useFake(array $env = []): void
     {
-        foreach ($env + ['DYNOXIDE_BINARY' => self::FAKE, 'FAKE_DYNOXIDE_VERSION' => '1.7.0', 'FAKE_DYNOXIDE_MODE' => 'ready', 'FAKE_DYNOXIDE_STDERR' => ''] as $name => $value) {
+        $defaults = [
+            'DYNOXIDE_BINARY' => self::FAKE,
+            'FAKE_DYNOXIDE_VERSION' => '1.7.0',
+            'FAKE_DYNOXIDE_MODE' => 'ready',
+            'FAKE_DYNOXIDE_STDERR' => '',
+            'FAKE_DYNOXIDE_DELAY' => '',
+            'FAKE_DYNOXIDE_RECORD' => '',
+        ];
+        foreach ($env + $defaults as $name => $value) {
             $this->setEnv($name, $value);
         }
     }
