@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-04
+
+Needs `nubo-db/dynoxide` 1.9.0 or later, which runs Dynoxide 1.9.0.
+
 ### Added
 
 - **`dynoxide:serve --strict-timing`**, and `strict_timing` in

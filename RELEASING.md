@@ -2,7 +2,7 @@
 
 This package has its own version, separate from Dynoxide's. It needs
 `nubo-db/dynoxide`, the PHP package that runs Dynoxide, and requires it with a
-caret constraint (`^1.8` at the time of writing).
+caret constraint (`^1.9` at the time of writing).
 
 ## When a Dynoxide or core package release needs one here
 
