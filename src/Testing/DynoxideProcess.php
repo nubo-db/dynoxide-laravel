@@ -294,22 +294,17 @@ final class DynoxideProcess
         return function_exists('__phpunit_run_isolated_test');
     }
 
-    /** A ParaTest worker's server gets a database file of its own. */
+    /**
+     * A ParaTest worker's server gets a database file of its own. Every other
+     * option is copied by name, so one the core package adds isn't lost.
+     */
     private static function forThisWorker(Options $options): Options
     {
         if ($options->dbPath === null) {
             return $options;
         }
 
-        return new Options(
-            binary: $options->binary,
-            binaryFromPath: $options->binaryFromPath,
-            dbPath: Parallel::workerDatabase($options->dbPath),
-            schema: $options->schema,
-            startTimeout: $options->startTimeout,
-            log: $options->log,
-            port: $options->port,
-        );
+        return Options::fromArray(['dbPath' => Parallel::workerDatabase($options->dbPath)] + get_object_vars($options));
     }
 
     /**

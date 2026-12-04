@@ -113,6 +113,28 @@ final class UsesDynoxideProcessTest extends PHPUnitTestCase
         $this->assertStringNotContainsString(', listening on ', $output);
     }
 
+    /**
+     * With strict timing a new table is CREATING until it has been
+     * described, and refuses writes until then, so the trait waits for each
+     * table it creates.
+     */
+    public function test_with_strict_timing_the_tables_the_trait_creates_take_writes_at_once(): void
+    {
+        $version = Dynoxide::locate()->version;
+        if (version_compare((string) preg_replace('/[-+].*$/', '', $version), '1.9.0', '<')) {
+            $this->markTestSkipped("Strict timing needs Dynoxide 1.9.0 or later, and the binary these tests run is {$version}.");
+        }
+
+        [$code, $output, $reports] = $this->runSuite('StrictTiming', env: ['FIXTURE_STRICT_TIMING' => '1']);
+
+        $this->assertSame(0, $code, $output);
+        $this->assertSame('written', $this->report($reports, 'written')['value']);
+        $this->assertSame('again', $this->report($reports, 'again')['value']);
+        $madeHere = $this->report($reports, 'made here');
+        $this->assertSame('ResourceNotFoundException', $madeHere['refused'], 'the server the suite ran had strict timing on');
+        $this->assertSame('CREATING', $madeHere['described']);
+    }
+
     public function test_a_persisted_database_starts_the_first_test_with_the_apps_tables_empty(): void
     {
         $db = $this->dir() . '/persisted.db';

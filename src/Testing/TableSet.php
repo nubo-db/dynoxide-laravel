@@ -49,7 +49,9 @@ final class TableSet
     /**
      * Creates the tables the definitions name that aren't there, and checks
      * the keys of those that are. One ListTables call shows which tables in
-     * the set are still there, so one a test deleted is created again.
+     * the set are still there, so one a test deleted is created again. Each
+     * table it creates is waited for until it's ACTIVE: a server with strict
+     * timing holds a new table in CREATING until it has been described.
      */
     public function create(TableDefinitions $definitions): void
     {
@@ -72,6 +74,7 @@ final class TableSet
             try {
                 $this->client->createTable($input);
                 $this->created[$table] = ($this->created[$table] ?? 0) + 1;
+                $this->waitUntilActive($table);
             } catch (DynamoDbException $e) {
                 if ($e->getAwsErrorCode() !== 'ResourceInUseException') {
                     throw $e;
@@ -90,6 +93,22 @@ final class TableSet
             }
 
             $this->tables[$table] = $keySchema;
+        }
+    }
+
+    /** Describes the table until it's ACTIVE, for up to ten seconds. */
+    private function waitUntilActive(string $table): void
+    {
+        $deadline = microtime(true) + 10;
+        while (true) {
+            $status = $this->client->describeTable(['TableName' => $table])['Table']['TableStatus'] ?? null;
+            if ($status === 'ACTIVE') {
+                return;
+            }
+            if (microtime(true) >= $deadline) {
+                throw new \RuntimeException("The Dynoxide table {$table} was still " . var_export($status, true) . ' ten seconds after it was created.');
+            }
+            usleep(20_000);
         }
     }
 

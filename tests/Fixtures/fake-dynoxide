@@ -12,6 +12,9 @@ declare(strict_types=1);
  *   1.7.0 it behaves as a binary without --ready-json does: it prints only
  *   the "listening on" line, and answers GET / with 200.
  * - FAKE_DYNOXIDE_STDERR: a line to write to stderr before it's ready.
+ * - FAKE_DYNOXIDE_DELAY: seconds to wait after that line, before anything else.
+ * - FAKE_DYNOXIDE_RECORD: a file that gets the arguments, and the
+ *   DYNOXIDE_STRICT_TIMING in the environment, as JSON.
  * - FAKE_DYNOXIDE_MODE: "ready" (the default) reports ready and exits a
  *   moment later; "never" never reports ready and exits when stdin closes;
  *   "exit:<status>" exits with that status before it's ready; "garbled"
@@ -35,10 +38,16 @@ $host = (string) ($options['host'] ?? '127.0.0.1');
 $port = (int) ($options['port'] ?? 8800);
 $endpoint = "http://{$host}:{$port}";
 
+$record = getenv('FAKE_DYNOXIDE_RECORD');
+if ($record !== false && $record !== '') {
+    file_put_contents($record, json_encode(['args' => array_slice($argv, 1), 'strictTimingEnv' => getenv('DYNOXIDE_STRICT_TIMING')]));
+}
+
 $stderr = getenv('FAKE_DYNOXIDE_STDERR');
 if ($stderr !== false && $stderr !== '') {
     fwrite(STDERR, $stderr . "\n");
 }
+usleep((int) ((float) (getenv('FAKE_DYNOXIDE_DELAY') ?: 0) * 1e6));
 
 $mode = getenv('FAKE_DYNOXIDE_MODE') ?: 'ready';
 if (str_starts_with($mode, 'exit:')) {

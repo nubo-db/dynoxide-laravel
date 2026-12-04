@@ -14,6 +14,7 @@ final class ServiceProviderTest extends TestCase
         $this->assertSame('127.0.0.1', config('dynoxide.host'));
         $this->assertNull(config('dynoxide.db_path'));
         $this->assertSame(10, config('dynoxide.start_timeout'));
+        $this->assertFalse(config('dynoxide.strict_timing'));
     }
 
     public function test_dynoxide_port_changes_the_port(): void
