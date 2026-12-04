@@ -202,6 +202,10 @@ protected function dynoxideOptions(): array
 }
 ```
 
+The server also turns it on when `DYNOXIDE_STRICT_TIMING` is set in the
+environment the tests run in, such as an `<env>` in `phpunit.xml`, and
+`'strictTiming' => false` doesn't turn it off.
+
 A process runs one server, so every test case in it must return the same
 options, or the second one fails with an error naming both classes. Put
 `dynoxideOptions()` on the base `TestCase` too.
@@ -354,7 +358,8 @@ version wrote, it upgrades the file before it's ready. That's usually over in
 well under a second, but a file with millions of secondary index rows can take
 a minute or more. Dynoxide prints a line when it starts an upgrade, and from
 then the command waits for it however long it takes, rather than giving up at
-the timeout.
+the timeout. Raise `--timeout` if another process may hold the file: Dynoxide
+waits up to 30 seconds for it before that line, and that wait counts.
 
 With Dynoxide 1.8.0 or later, if the port is taken the command says so,
 names the port, and exits with status 4, which is Dynoxide's own. Change the port with `DYNOXIDE_PORT` and
