@@ -334,15 +334,41 @@ final class ServeCommandInProcessTest extends TestCase
     #[Group('posix')]
     public function test_a_server_upgrading_its_database_is_waited_for_past_the_timeout(): void
     {
-        $this->useFake(['FAKE_DYNOXIDE_STDERR' => self::UPGRADING, 'FAKE_DYNOXIDE_DELAY' => '1.5']);
+        $this->useFake(['FAKE_DYNOXIDE_STDERR' => self::UPGRADING, 'FAKE_DYNOXIDE_DELAY' => '2.0']);
+        $output = new class extends BufferedOutput {
+            /** @var list<array{float, string}> */
+            public array $writes = [];
+
+            protected function doWrite(string $message, bool $newline): void
+            {
+                $this->writes[] = [microtime(true), $message];
+                parent::doWrite($message, $newline);
+            }
+
+            public function firstWriteOf(string $text): float
+            {
+                foreach ($this->writes as [$at, $message]) {
+                    if (str_contains($message, $text)) {
+                        return $at;
+                    }
+                }
+                throw new \RuntimeException("Nothing written contains {$text}.");
+            }
+        };
+        $this->withoutMockingConsoleOutput();
         $started = microtime(true);
 
-        $this->artisan('dynoxide:serve', ['--port' => self::freePort(), '--timeout' => '0.5', '--no-tables' => true])
-            ->expectsOutputToContain('Dynoxide is upgrading this database')
-            ->expectsOutputToContain('Dynoxide running on')
-            ->assertSuccessful();
+        $status = Artisan::call('dynoxide:serve', ['--port' => self::freePort(), '--timeout' => '0.5', '--no-tables' => true], $output);
 
-        $this->assertGreaterThanOrEqual(1.5, microtime(true) - $started);
+        $this->assertSame(0, $status, $output->fetch());
+        $this->assertGreaterThanOrEqual(2.0, microtime(true) - $started);
+        // The server stays quiet for two seconds after the line, so a line
+        // passed on only once it's ready would arrive with the ready line.
+        $this->assertGreaterThanOrEqual(
+            1.0,
+            $output->firstWriteOf('Dynoxide running on') - $output->firstWriteOf('Dynoxide is upgrading this database'),
+            'the upgrading line is shown while the server upgrades, not once it is ready',
+        );
     }
 
     #[Group('posix')]

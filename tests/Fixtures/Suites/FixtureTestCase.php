@@ -13,9 +13,10 @@ use Orchestra\Testbench\TestCase;
 /**
  * The base for the fixture suites. The environment the driving test sets
  * chooses the options: FIXTURE_BINARY and FIXTURE_DB become the binary and
- * dbPath options, FIXTURE_STRICT_TIMING=1 the strictTiming option, FIXTURE_KEY the cache table's key attribute, and
- * FIXTURE_LIMITER the store the rate limiter uses. FIXTURE_ENV_DIR is where
- * the app finds its .env files.
+ * dbPath options, FIXTURE_STRICT_TIMING=1 the strictTiming option,
+ * FIXTURE_KEY the cache table's key attribute, and FIXTURE_LIMITER the store
+ * the rate limiter uses. FIXTURE_ENV_DIR is where the app finds its .env
+ * files.
  */
 abstract class FixtureTestCase extends TestCase
 {

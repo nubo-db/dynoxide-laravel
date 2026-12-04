@@ -130,6 +130,9 @@ final class UsesDynoxideProcessTest extends PHPUnitTestCase
         $this->assertSame(0, $code, $output);
         $this->assertSame('written', $this->report($reports, 'written')['value']);
         $this->assertSame('again', $this->report($reports, 'again')['value']);
+        $madeHere = $this->report($reports, 'made here');
+        $this->assertSame('ResourceNotFoundException', $madeHere['refused'], 'the server the suite ran had strict timing on');
+        $this->assertSame('CREATING', $madeHere['described']);
     }
 
     public function test_a_persisted_database_starts_the_first_test_with_the_apps_tables_empty(): void

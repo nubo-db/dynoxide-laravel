@@ -73,6 +73,48 @@ final class TableSetTest extends PHPUnitTestCase
     }
 
     /**
+     * A table that never leaves CREATING fails the set-up after ten seconds,
+     * rather than hanging the run. It isn't counted as one of the set's
+     * tables, so the next set-up finds it there and checks its key.
+     */
+    public function test_a_table_still_creating_after_ten_seconds_fails_the_set_up(): void
+    {
+        $mock = new MockHandler();
+        $tables = new TableSet($this->client($mock));
+        $creating = true;
+        $answer = static function (CommandInterface $command) use (&$creating): Result|DynamoDbException {
+            return match ($command->getName()) {
+                'CreateTable' => $creating
+                    ? new Result([])
+                    : new DynamoDbException('in use', $command, ['code' => 'ResourceInUseException']),
+                'DescribeTable' => new Result(['Table' => [
+                    'TableStatus' => $creating ? 'CREATING' : 'ACTIVE',
+                    'KeySchema' => [['AttributeName' => 'key', 'KeyType' => 'HASH']],
+                ]]),
+                default => new Result([]),
+            };
+        };
+        // One answer per call, and the wait describes the table every 20 ms.
+        $mock->append(...array_fill(0, 1000, $answer));
+        $started = microtime(true);
+
+        try {
+            $tables->create(self::definitions());
+            $this->fail('expected the set-up to fail');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('The Dynoxide table cache was still \'CREATING\' ten seconds after it was created.', $e->getMessage());
+        }
+        $this->assertGreaterThanOrEqual(10.0, microtime(true) - $started);
+        $this->assertSame(['cache' => 1], $tables->created());
+
+        $creating = false;
+        $this->sent = [];
+        $tables->create(self::definitions());
+
+        $this->assertSame(['CreateTable', 'DescribeTable'], $this->sent);
+    }
+
+    /**
      * Something else may have made it between the listing and the create,
      * and a table this set doesn't know yet has its key checked.
      */
