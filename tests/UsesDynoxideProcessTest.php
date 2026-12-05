@@ -330,6 +330,7 @@ final class UsesDynoxideProcessTest extends PHPUnitTestCase
         ]), $b['env']);
         $this->assertSame(['dynoxide', 'us-east-1'], $b['s3']);
         $this->assertSame('reached Dynoxide', $b['ownClient']);
+        $this->assertSame('reached Dynoxide', $b['streamsClient']);
     }
 
     /** @return array<string, array{array<string, string>}> */

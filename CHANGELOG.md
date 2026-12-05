@@ -7,6 +7,8 @@
 - **The test trait exports `AWS_ENDPOINT_URL_DYNAMODB_STREAMS` too.** The AWS
   SDK for PHP treats DynamoDB Streams as a separate service with its own
   variable, so a `DynamoDbStreamsClient` created with no endpoint went to AWS.
+  This affected only a server the trait started. With the core package's
+  PHPUnit extension, which already exports the variable, nothing changes.
 
 ## [1.2.0] - 2026-12-04
 
