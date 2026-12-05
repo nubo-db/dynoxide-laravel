@@ -81,7 +81,8 @@ after each test does that job instead, so those calls can go.
 
 Before the first test in a process creates its app, the trait starts
 Dynoxide on a free port and exports its endpoint to the environment as
-`DYNAMODB_ENDPOINT` and `AWS_ENDPOINT_URL_DYNAMODB`, with
+`DYNAMODB_ENDPOINT`, `AWS_ENDPOINT_URL_DYNAMODB` and
+`AWS_ENDPOINT_URL_DYNAMODB_STREAMS`, with
 `AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=false` so a shared AWS config file
 can't send the SDK to AWS instead. A stock config reads those as the app
 boots.

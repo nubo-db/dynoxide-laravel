@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **The test trait exports `AWS_ENDPOINT_URL_DYNAMODB_STREAMS` too.** The AWS
+  SDK for PHP treats DynamoDB Streams as a separate service with its own
+  variable, so a `DynamoDbStreamsClient` created with no endpoint went to AWS.
+
 ## [1.2.0] - 2026-12-04
 
 Needs `nubo-db/dynoxide` 1.9.0 or later, which runs Dynoxide 1.9.0.

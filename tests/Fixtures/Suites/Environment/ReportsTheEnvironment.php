@@ -23,6 +23,7 @@ trait ReportsTheEnvironment
         'AWS_DEFAULT_REGION',
         'DYNAMODB_ENDPOINT',
         'AWS_ENDPOINT_URL_DYNAMODB',
+        'AWS_ENDPOINT_URL_DYNAMODB_STREAMS',
         'AWS_IGNORE_CONFIGURED_ENDPOINT_URLS',
     ];
 

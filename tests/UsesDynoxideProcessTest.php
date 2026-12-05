@@ -360,6 +360,7 @@ final class UsesDynoxideProcessTest extends PHPUnitTestCase
         return array_merge(array_fill_keys($names, false), $aws, [
             'DYNAMODB_ENDPOINT' => $endpoint,
             'AWS_ENDPOINT_URL_DYNAMODB' => $endpoint,
+            'AWS_ENDPOINT_URL_DYNAMODB_STREAMS' => $endpoint,
             'AWS_IGNORE_CONFIGURED_ENDPOINT_URLS' => 'false',
         ]);
     }
