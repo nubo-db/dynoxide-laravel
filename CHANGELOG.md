@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-05
+
 ### Fixed
 
 - **The test trait exports `AWS_ENDPOINT_URL_DYNAMODB_STREAMS` too.** The AWS
