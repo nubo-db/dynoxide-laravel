@@ -330,6 +330,7 @@ final class UsesDynoxideProcessTest extends PHPUnitTestCase
         ]), $b['env']);
         $this->assertSame(['dynoxide', 'us-east-1'], $b['s3']);
         $this->assertSame('reached Dynoxide', $b['ownClient']);
+        $this->assertSame('reached Dynoxide', $b['streamsClient']);
     }
 
     /** @return array<string, array{array<string, string>}> */
@@ -360,6 +361,7 @@ final class UsesDynoxideProcessTest extends PHPUnitTestCase
         return array_merge(array_fill_keys($names, false), $aws, [
             'DYNAMODB_ENDPOINT' => $endpoint,
             'AWS_ENDPOINT_URL_DYNAMODB' => $endpoint,
+            'AWS_ENDPOINT_URL_DYNAMODB_STREAMS' => $endpoint,
             'AWS_IGNORE_CONFIGURED_ENDPOINT_URLS' => 'false',
         ]);
     }

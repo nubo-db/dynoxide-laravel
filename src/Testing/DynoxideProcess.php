@@ -216,7 +216,7 @@ final class DynoxideProcess
      */
     private static function exportEndpoint(Server $server): void
     {
-        self::export($server, ['DYNAMODB_ENDPOINT', 'AWS_ENDPOINT_URL_DYNAMODB', 'AWS_IGNORE_CONFIGURED_ENDPOINT_URLS']);
+        self::export($server, ['DYNAMODB_ENDPOINT', 'AWS_ENDPOINT_URL_DYNAMODB', 'AWS_ENDPOINT_URL_DYNAMODB_STREAMS', 'AWS_IGNORE_CONFIGURED_ENDPOINT_URLS']);
     }
 
     /**
