@@ -110,7 +110,7 @@ final class DynoxideProcess
 
         AppStores::pointAt($config, $server);
         AppStores::forgetResolved($app, $config);
-        $tables->create(TableDefinitions::fromConfig($config));
+        $tables->create(TableDefinitions::fromConfig($config, $app->basePath()));
         $tables->startTest($resetsTables);
 
         // PHPUnit fails a test whose separate process writes to stderr.

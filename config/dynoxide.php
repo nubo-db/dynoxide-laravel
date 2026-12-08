@@ -35,4 +35,13 @@ return [
     */
     'strict_timing' => env('DYNOXIDE_STRICT_TIMING', false),
 
+    /*
+    | A schema file declaring the app's own DynamoDB tables: one {"Table": ...}
+    | object or a list of them, as `aws dynamodb describe-table` prints them.
+    | The test trait creates these tables, checks their keys and empties them
+    | between tests, and `php artisan dynoxide:serve` creates them too. A
+    | relative path is relative to the app's base path.
+    */
+    'schema' => env('DYNOXIDE_SCHEMA'),
+
 ];
