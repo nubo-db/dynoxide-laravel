@@ -138,6 +138,26 @@ final class UsesDynoxideProcessTest extends PHPUnitTestCase
         $this->assertSame(0, $this->report($reports, 'gone')['records']);
     }
 
+    /**
+     * With the replacement off, a client boot() resolved that points
+     * elsewhere fails the set-up, so the test never runs. With it on, the
+     * same app passes.
+     */
+    public function test_an_app_client_pointing_elsewhere_fails_the_set_up_unless_it_is_replaced(): void
+    {
+        [$code, $output, $reports] = $this->runSuite('Guard', env: ['FIXTURE_BIND_CLIENT' => 'nowhere', 'FIXTURE_REPLACE' => '0'], php: ['CACHE_STORE' => 'array']);
+
+        $this->assertNotSame(0, $code);
+        $this->assertSame([], $reports, 'the test never ran');
+        $this->assertStringContainsString('Aws\\DynamoDb\\DynamoDbClient points at http://127.0.0.1:1', $output);
+        $this->assertStringContainsString('dynoxideReplacesClients()', $output);
+
+        [$code, $output, $reports] = $this->runSuite('Guard', env: ['FIXTURE_BIND_CLIENT' => 'nowhere'], php: ['CACHE_STORE' => 'array']);
+
+        $this->assertSame(0, $code, $output);
+        $this->assertNotSame('http://127.0.0.1:1', $this->report($reports, 'ran')['endpoint']);
+    }
+
     private static function schema(string $file): string
     {
         return (string) realpath(self::ROOT . "/tests/Fixtures/schemas/{$file}");
@@ -257,6 +277,7 @@ final class UsesDynoxideProcessTest extends PHPUnitTestCase
         yield 'failed jobs' => [['CACHE_STORE' => 'array', 'QUEUE_FAILED_DRIVER' => 'dynamodb'], []];
         yield 'the rate limiter' => [['CACHE_STORE' => 'array'], ['FIXTURE_LIMITER' => 'dynamodb']];
         yield 'declared tables' => [['CACHE_STORE' => 'array'], ['FIXTURE_SCHEMA' => self::schema('list.json')]];
+        yield 'a DynamoDB client of its own' => [['CACHE_STORE' => 'array'], ['FIXTURE_BIND_CLIENT' => '1']];
     }
 
     /**

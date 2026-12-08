@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Dynoxide\Laravel\Tests\Fixtures\Suites;
 
+use Aws\DynamoDb\DynamoDbClient;
 use Dynoxide\Laravel\DynoxideServiceProvider;
 use Dynoxide\Laravel\Testing\UsesDynoxide;
 use Dynoxide\Laravel\Tests\Support\ReadsDynoxide;
@@ -16,7 +17,10 @@ use Orchestra\Testbench\TestCase;
  * dbPath options, FIXTURE_STRICT_TIMING=1 the strictTiming option,
  * FIXTURE_KEY the cache table's key attribute, FIXTURE_LIMITER the store
  * the rate limiter uses, and FIXTURE_SCHEMA the schema file declaring the
- * app's own tables. FIXTURE_RESET=0 keeps items from one test to the next.
+ * app's own tables. FIXTURE_BIND_CLIENT=1 has the app bind a DynamoDbClient
+ * of its own and resolve it as it boots, and FIXTURE_BIND_CLIENT=nowhere
+ * one with an endpoint where nothing listens. FIXTURE_REPLACE=0 keeps the
+ * app's clients as it builds them. FIXTURE_RESET=0 keeps items from one test to the next.
  * FIXTURE_ENV_DIR is where the app finds its .env files.
  */
 abstract class FixtureTestCase extends TestCase
@@ -46,10 +50,21 @@ abstract class FixtureTestCase extends TestCase
         if ($limiter !== false && $limiter !== '') {
             $app['config']->set('cache.limiter', $limiter);
         }
+        $client = getenv('FIXTURE_BIND_CLIENT');
+        if ($client === '1' || $client === 'nowhere') {
+            $endpoint = $client === 'nowhere' ? ['endpoint' => 'http://127.0.0.1:1'] : [];
+            $app->singleton(DynamoDbClient::class, static fn (): DynamoDbClient => new DynamoDbClient(['region' => 'us-east-1', 'version' => 'latest'] + $endpoint));
+            $app->booted(static fn (Application $app): DynamoDbClient => $app->make(DynamoDbClient::class));
+        }
         $schema = getenv('FIXTURE_SCHEMA');
         if ($schema !== false && $schema !== '') {
             $app['config']->set('dynoxide.schema', $schema);
         }
+    }
+
+    protected function dynoxideReplacesClients(): bool
+    {
+        return getenv('FIXTURE_REPLACE') !== '0';
     }
 
     protected function dynoxideResetsTables(): bool
