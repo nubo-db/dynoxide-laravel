@@ -132,7 +132,7 @@ final class DynoxideProcess
     }
 
     /**
-     * Deletes every item in the tables the app's config named. Tables a test
+     * Deletes every item in the tables the app's config and schema file named. Tables a test
      * made for itself aren't touched. A server that has stopped is left
      * alone: the next set-up says it has stopped.
      */

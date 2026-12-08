@@ -6,7 +6,9 @@ namespace Dynoxide\Laravel\Testing;
 
 use Aws\AwsClient;
 use Aws\DynamoDb\DynamoDbClient;
+use Aws\DynamoDb\Exception\DynamoDbException;
 use Aws\DynamoDbStreams\DynamoDbStreamsClient;
+use Aws\DynamoDbStreams\Exception\DynamoDbStreamsException;
 use Aws\Sdk;
 use Dynoxide\Laravel\Exception\ConfigException;
 use Dynoxide\Server;
@@ -14,6 +16,7 @@ use GuzzleHttp\Psr7\Uri;
 use GuzzleHttp\Psr7\UriNormalizer;
 use Illuminate\Contracts\Foundation\Application;
 use Mockery\MockInterface;
+use PHPUnit\Framework\MockObject\Stub;
 
 /**
  * The DynamoDB clients an app binds in its own container: pointing them at
@@ -84,26 +87,25 @@ final class AppClients
             return $client;
         }
         if ($client instanceof Sdk) {
-            return $client->copy(array_fill_keys(self::SDK_SECTIONS, self::config($server)));
+            // An Sdk merges its top-level settings into each section, so a
+            // profile, FIPS or dual-stack setting there would reach DynamoDB
+            // and refuse the server's endpoint or credentials.
+            $section = TableSet::clientConfig($server) + ['profile' => null, 'use_fips_endpoint' => false, 'use_dual_stack_endpoint' => false];
+
+            return $client->copy(array_fill_keys(self::SDK_SECTIONS, $section));
         }
         if ($client instanceof DynamoDbClient || $client instanceof DynamoDbStreamsClient) {
+            // The SDK works out the service from the class name, which an
+            // app's own subclass doesn't follow, so name it here.
+            [$service, $exception] = $client instanceof DynamoDbClient
+                ? ['dynamodb', DynamoDbException::class]
+                : ['streams.dynamodb', DynamoDbStreamsException::class];
             $class = $client::class;
 
-            return new $class(self::config($server));
+            return new $class(TableSet::clientConfig($server) + ['service' => $service, 'exception_class' => $exception]);
         }
 
         return $client;
-    }
-
-    /**
-     * The settings the trait's own client uses. The app's own http and
-     * retries settings can't be read back from a client, so they aren't kept.
-     *
-     * @return array<string, mixed>
-     */
-    private static function config(Server $server): array
-    {
-        return TableSet::clientConfig($server);
     }
 
     /**
@@ -148,7 +150,7 @@ final class AppClients
      */
     private static function isDouble(mixed $client): bool
     {
-        if ($client instanceof MockInterface) {
+        if ($client instanceof MockInterface || $client instanceof Stub) {
             return true;
         }
 

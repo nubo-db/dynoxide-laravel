@@ -14,8 +14,9 @@ use PHPUnit\Framework\Attributes\Before;
  *
  * One server serves the whole PHP process, started by the first test that
  * needs it, or the one the Dynoxide PHPUnit extension started. Each test gets
- * the app's DynamoDB stores pointed at it, with the tables the app's config
- * names, and those tables are emptied after the test. The trait never changes
+ * the app's DynamoDB stores and its own DynamoDB clients pointed at it, with
+ * the tables the app's config and schema file name, and those tables are
+ * emptied after the test. The trait never changes
  * which drivers the app uses: phpunit.xml chooses those.
  *
  *     abstract class TestCase extends BaseTestCase

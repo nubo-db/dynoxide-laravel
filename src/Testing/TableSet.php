@@ -11,7 +11,7 @@ use Dynoxide\Laravel\TableDefinitions;
 use Dynoxide\Server;
 
 /**
- * The tables the app's config named on the process's server: creating them,
+ * The tables the app's config and schema file name on the process's server: creating them,
  * checking their keys, and emptying them between tests.
  *
  * @internal The UsesDynoxide trait is the API.

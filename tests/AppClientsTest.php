@@ -10,8 +10,10 @@ use Aws\Sdk;
 use Dynoxide\Laravel\Exception\ConfigException;
 use Dynoxide\Laravel\Testing\AppClients;
 use Dynoxide\Laravel\Testing\UsesDynoxide;
+use Dynoxide\Laravel\Tests\Fixtures\AppDynamoDbClient;
 use Illuminate\Foundation\Application;
 use Mockery\MockInterface;
+use PHPUnit\Framework\MockObject\Stub;
 
 /**
  * An app that binds its own DynamoDB clients, with an endpoint hard-coded
@@ -38,10 +40,12 @@ final class AppClientsTest extends TestCase
         'test_a_singleton_that_captured_the_client_in_boot_keeps_the_old_one' => 'captureTheClientInBoot',
         'test_opted_out_a_client_resolved_in_the_test_that_points_elsewhere_fails_before_its_first_call' => 'bindUnderOtherNames',
         'test_opted_out_a_client_from_the_environment_passes' => 'bindAClientFromTheEnvironment',
-        'test_a_mocked_client_is_left_alone' => 'bindASingleton',
+        'test_an_apps_own_subclass_is_rebuilt_as_that_subclass' => 'bindASubclass',
+        'test_an_sdk_with_a_profile_and_fips_reaches_dynoxide' => 'bindAnSdkWithAProfileAndFips',
+        'test_a_phpunit_stub_bound_before_the_set_up_is_left_alone' => 'bindAStub',
+        'test_opted_out_a_phpunit_stub_bound_before_the_set_up_is_left_alone' => 'bindAStub',
         'test_a_mock_bound_before_the_set_up_is_left_alone' => 'bindAMock',
         'test_opted_out_a_mock_bound_before_the_set_up_is_left_alone' => 'bindAMock',
-        'test_opted_out_a_mocked_client_is_left_alone' => 'bindASingleton',
         'test_a_client_bound_under_another_name_is_checked_but_not_replaced' => 'bindUnderAnotherName',
         'test_a_client_bound_but_never_resolved_is_not_resolved_to_check_it' => 'bindASingleton',
     ];
@@ -49,7 +53,7 @@ final class AppClientsTest extends TestCase
     private const OPTED_OUT = [
         'test_opted_out_a_client_resolved_in_the_test_that_points_elsewhere_fails_before_its_first_call',
         'test_opted_out_a_client_from_the_environment_passes',
-        'test_opted_out_a_mocked_client_is_left_alone',
+        'test_opted_out_a_phpunit_stub_bound_before_the_set_up_is_left_alone',
         'test_opted_out_a_mock_bound_before_the_set_up_is_left_alone',
     ];
 
@@ -168,18 +172,39 @@ final class AppClientsTest extends TestCase
         $this->assertSame($this->dynoxideServer()->endpoint, (string) $this->app->make(DynamoDbClient::class)->getEndpoint());
     }
 
-    public function test_a_mocked_client_is_left_alone(): void
+    public function test_an_apps_own_subclass_is_rebuilt_as_that_subclass(): void
     {
-        $mock = $this->mock(DynamoDbClient::class);
+        $client = $this->app->make(DynamoDbClient::class);
 
-        $this->assertSame($mock, $this->app->make(DynamoDbClient::class));
+        $this->assertInstanceOf(AppDynamoDbClient::class, $client);
+        $this->assertSame($this->dynoxideServer()->endpoint, (string) $client->getEndpoint());
+        $this->createTable($client, 'through_a_subclass');
     }
 
-    public function test_opted_out_a_mocked_client_is_left_alone(): void
+    /**
+     * An Sdk passes its top-level settings to each client it makes, so a
+     * profile or FIPS setting there mustn't reach the DynamoDB section.
+     */
+    public function test_an_sdk_with_a_profile_and_fips_reaches_dynoxide(): void
     {
-        $mock = $this->mock(DynamoDbClient::class);
+        $sdk = $this->app->make(Sdk::class);
 
-        $this->assertSame($mock, $this->app->make(DynamoDbClient::class));
+        $this->createTable($sdk->createDynamoDb(), 'through_a_profiled_sdk');
+        $this->assertSame($this->dynoxideServer()->endpoint, (string) $sdk->createDynamoDbStreams()->getEndpoint());
+    }
+
+    /**
+     * A PHPUnit stub the app binds as it boots, and resolves there, goes
+     * through both the replacement and the set-up check. Neither touches it.
+     */
+    public function test_a_phpunit_stub_bound_before_the_set_up_is_left_alone(): void
+    {
+        $this->assertInstanceOf(Stub::class, $this->app->make(DynamoDbClient::class));
+    }
+
+    public function test_opted_out_a_phpunit_stub_bound_before_the_set_up_is_left_alone(): void
+    {
+        $this->assertInstanceOf(Stub::class, $this->app->make(DynamoDbClient::class));
     }
 
     /**
@@ -258,6 +283,36 @@ final class AppClientsTest extends TestCase
     private function bindAMock(Application $app): void
     {
         $app->instance(DynamoDbClient::class, \Mockery::mock(DynamoDbClient::class));
+        $app->booted(static fn (Application $app): DynamoDbClient => $app->make(DynamoDbClient::class));
+    }
+
+    private function bindASubclass(Application $app): void
+    {
+        // The SDK works the service out from the class name, so a subclass
+        // names it.
+        $app->singleton(DynamoDbClient::class, static fn (): DynamoDbClient => new AppDynamoDbClient([
+            'service' => 'dynamodb',
+            'endpoint' => self::NOWHERE,
+            'region' => 'eu-west-2',
+            'version' => 'latest',
+        ]));
+        $app->booted(static fn (Application $app): DynamoDbClient => $app->make(DynamoDbClient::class));
+    }
+
+    private function bindAnSdkWithAProfileAndFips(Application $app): void
+    {
+        $app->singleton(Sdk::class, static fn (): Sdk => new Sdk([
+            'region' => 'eu-west-2',
+            'version' => 'latest',
+            'profile' => 'no-such-profile',
+            'use_fips_endpoint' => true,
+            'DynamoDb' => ['endpoint' => self::NOWHERE],
+        ]));
+    }
+
+    private function bindAStub(Application $app): void
+    {
+        $app->singleton(DynamoDbClient::class, fn (): DynamoDbClient => $this->createStub(DynamoDbClient::class));
         $app->booted(static fn (Application $app): DynamoDbClient => $app->make(DynamoDbClient::class));
     }
 
