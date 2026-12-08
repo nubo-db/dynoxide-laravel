@@ -110,11 +110,12 @@ final class DynoxideProcess
 
         AppStores::pointAt($config, $server);
         AppStores::forgetResolved($app, $config);
-        $tables->create(TableDefinitions::fromConfig($config, $app->basePath()));
+        $definitions = TableDefinitions::fromConfig($config, $app->basePath());
+        $tables->create($definitions);
         $tables->startTest($resetsTables);
 
         // PHPUnit fails a test whose separate process writes to stderr.
-        if (!self::$noticed && !self::inSeparateProcess() && !AppStores::usesDynamoDb($config)) {
+        if (!self::$noticed && !self::inSeparateProcess() && !AppStores::usesDynamoDb($config) && !$definitions->declaresTables()) {
             self::$noticed = true;
             fwrite(defined('STDERR') ? STDERR : fopen('php://stderr', 'w'), AppStores::notice($config));
         }

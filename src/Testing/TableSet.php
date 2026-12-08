@@ -19,10 +19,11 @@ use Dynoxide\Server;
 final class TableSet
 {
     /**
-     * The tables emptied after each test: those the app's config named, with
-     * their key schemas, whether this process created them or found them.
+     * The tables emptied after each test: those the app's config and schema
+     * file named, whether this process created them or found them, with what
+     * their keys must be and the key schema to delete by.
      *
-     * @var array<string, list<array{AttributeName: string, KeyType: string}>>
+     * @var array<string, array{shape: array{key: list<string>, indexes: array<string, list<string>>}, keySchema: list<array{AttributeName: string, KeyType: string}>}>
      */
     private array $tables = [];
 
@@ -48,10 +49,11 @@ final class TableSet
 
     /**
      * Creates the tables the definitions name that aren't there, and checks
-     * the keys of those that are. One ListTables call shows which tables in
+     * the keys and index keys of those that are. One ListTables call shows which tables in
      * the set are still there, so one a test deleted is created again. Each
      * table it creates is waited for until it's ACTIVE: a server with strict
-     * timing holds a new table in CREATING until it has been described.
+     * timing holds a new table, and each of its indexes, in CREATING until
+     * it has been described.
      */
     public function create(TableDefinitions $definitions): void
     {
@@ -62,10 +64,12 @@ final class TableSet
             $table = $input['TableName'];
             /** @var list<array{AttributeName: string, KeyType: string}> $keySchema */
             $keySchema = $input['KeySchema'];
+            $shape = TableDefinitions::keyShape($input);
+            $source = $definitions->source($table) ?? 'the app\'s config';
 
-            $known = $this->tables[$table] ?? null;
-            if ($known !== null && $known !== $keySchema) {
-                throw self::keyMismatch($table, $known, $keySchema, 'an earlier test case\'s config named it with that key');
+            $known = $this->tables[$table]['shape'] ?? null;
+            if ($known !== null && $known !== $shape) {
+                throw self::keyMismatch($table, $known, $shape, $source, 'an earlier test case\'s config named it with that key');
             }
             if ($known !== null && isset($listed[$table])) {
                 continue;
@@ -82,26 +86,35 @@ final class TableSet
                 if ($known !== null) {
                     continue;
                 }
-                $existing = array_map(
-                    static fn (array $key): array => ['AttributeName' => (string) $key['AttributeName'], 'KeyType' => (string) $key['KeyType']],
-                    $this->client->describeTable(['TableName' => $table])['Table']['KeySchema'] ?? [],
-                );
-                if ($existing !== $keySchema) {
-                    throw self::keyMismatch($table, $existing, $keySchema, 'it was made by an earlier run in the same database file, or by a schema file');
+                /** @var array<array-key, mixed> $described */
+                $described = $this->client->describeTable(['TableName' => $table])['Table'] ?? [];
+                $existing = TableDefinitions::keyShape($described);
+                if ($existing !== $shape) {
+                    throw self::keyMismatch($table, $existing, $shape, $source, 'it was made by an earlier run in the same database file, or by the Dynoxide PHPUnit extension\'s schema file');
                 }
                 $this->mayHoldItems = true;
             }
 
-            $this->tables[$table] = $keySchema;
+            $this->tables[$table] = ['shape' => $shape, 'keySchema' => $keySchema];
         }
     }
 
-    /** Describes the table until it's ACTIVE, for up to ten seconds. */
+    /**
+     * Describes the table until it and each of its global secondary indexes
+     * are ACTIVE, for up to ten seconds. DynamoDB can report a table ACTIVE
+     * while an index on it is still CREATING.
+     */
     private function waitUntilActive(string $table): void
     {
         $deadline = microtime(true) + 10;
         while (true) {
-            $status = $this->client->describeTable(['TableName' => $table])['Table']['TableStatus'] ?? null;
+            $described = $this->client->describeTable(['TableName' => $table])['Table'] ?? [];
+            $status = $described['TableStatus'] ?? null;
+            foreach ($described['GlobalSecondaryIndexes'] ?? [] as $index) {
+                if ($status === 'ACTIVE' && ($index['IndexStatus'] ?? 'ACTIVE') !== 'ACTIVE') {
+                    $status = "{$index['IndexStatus']} (index {$index['IndexName']})";
+                }
+            }
             if ($status === 'ACTIVE') {
                 return;
             }
@@ -145,12 +158,12 @@ final class TableSet
     }
 
     /**
-     * Deletes every item in the tables the app's config named. Tables a test
+     * Deletes every item in the tables the app's config and schema file named. Tables a test
      * made for itself aren't touched.
      */
     public function empty(): void
     {
-        foreach ($this->tables as $table => $keySchema) {
+        foreach ($this->tables as $table => ['keySchema' => $keySchema]) {
             try {
                 $this->emptyTable($table, $keySchema);
             } catch (DynamoDbException $e) {
@@ -207,23 +220,19 @@ final class TableSet
     }
 
     /**
-     * @param list<array{AttributeName: string, KeyType: string}> $existing
-     * @param list<array{AttributeName: string, KeyType: string}> $wanted
+     * @param array{key: list<string>, indexes: array<string, list<string>>} $existing
+     * @param array{key: list<string>, indexes: array<string, list<string>>} $wanted
      */
-    private static function keyMismatch(string $table, array $existing, array $wanted, string $why): ConfigException
+    private static function keyMismatch(string $table, array $existing, array $wanted, string $source, string $why): ConfigException
     {
-        $describe = static fn (array $keySchema): string => implode(', ', array_map(
-            static fn (array $key): string => "{$key['AttributeName']} {$key['KeyType']}",
-            $keySchema,
-        ));
-
         return new ConfigException(sprintf(
-            'The DynamoDB table "%s" is keyed on %s, since %s, but the app\'s config now keys it on %s. Delete the '
+            'The DynamoDB table "%s" is keyed on %s, since %s, but %s now keys it on %s. Delete the '
             . 'database file or change the schema, or give the store a table of its own.',
             $table,
-            $describe($existing),
+            TableDefinitions::describeKeyShape($existing),
             $why,
-            $describe($wanted),
+            $source,
+            TableDefinitions::describeKeyShape($wanted),
         ));
     }
 }

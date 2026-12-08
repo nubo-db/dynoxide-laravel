@@ -101,6 +101,48 @@ final class UsesDynoxideProcessTest extends PHPUnitTestCase
         $this->assertSame(1, substr_count($output, ', listening on '), $output);
     }
 
+    public function test_a_declared_table_is_created_and_emptied_by_its_whole_key(): void
+    {
+        [$code, $output, $reports] = $this->runSuite('Declared', env: ['FIXTURE_SCHEMA' => self::schema('mixed.json')], php: ['CACHE_STORE' => 'array']);
+
+        $this->assertSame(0, $code, $output);
+        $written = $this->report($reports, 'written');
+        $this->assertSame(1, $written['created']['records'] ?? null);
+        $this->assertSame(['gsi1', 'gsi2'], $written['indexes']);
+        $this->assertSame('NEW_AND_OLD_IMAGES', $written['stream']);
+        $this->assertSame(60, $written['after']);
+        $this->assertSame(0, $this->report($reports, 'gone')['records']);
+        $this->assertStringNotContainsString('nothing in this app uses DynamoDB', $output);
+    }
+
+    /**
+     * The extension and the trait read one schema file. The extension makes
+     * the table, and the trait checks its keys and empties it, at the start
+     * of the run as well as between tests.
+     */
+    public function test_a_table_the_extensions_schema_made_is_checked_and_emptied_by_the_trait(): void
+    {
+        $db = $this->dir() . '/declared.db';
+        $extension = ['schema' => self::schema('mixed.json'), 'db-path' => $db];
+        $env = ['FIXTURE_SCHEMA' => self::schema('mixed.json')];
+
+        [$code, $output] = $this->runSuite('Declared', env: $env + ['FIXTURE_RESET' => '0'], php: ['CACHE_STORE' => 'array'], extension: $extension);
+        $this->assertSame(0, $code, $output);
+
+        [$code, $output, $reports] = $this->runSuite('Declared', env: $env, php: ['CACHE_STORE' => 'array'], extension: $extension);
+
+        $this->assertSame(0, $code, $output);
+        $written = $this->report($reports, 'written');
+        $this->assertSame(0, $written['before'], 'the earlier run\'s items are gone before the first test');
+        $this->assertSame([], $written['created'], 'the extension had made the table');
+        $this->assertSame(0, $this->report($reports, 'gone')['records']);
+    }
+
+    private static function schema(string $file): string
+    {
+        return (string) realpath(self::ROOT . "/tests/Fixtures/schemas/{$file}");
+    }
+
     public function test_a_failed_extension_fails_the_tests_and_no_second_server_starts(): void
     {
         [$code, $output, $reports] = $this->runSuite('Extension', extension: ['binary' => $this->dir() . '/no-such-dynoxide']);
@@ -214,6 +256,7 @@ final class UsesDynoxideProcessTest extends PHPUnitTestCase
         yield 'sessions' => [['CACHE_STORE' => 'array', 'SESSION_DRIVER' => 'dynamodb'], []];
         yield 'failed jobs' => [['CACHE_STORE' => 'array', 'QUEUE_FAILED_DRIVER' => 'dynamodb'], []];
         yield 'the rate limiter' => [['CACHE_STORE' => 'array'], ['FIXTURE_LIMITER' => 'dynamodb']];
+        yield 'declared tables' => [['CACHE_STORE' => 'array'], ['FIXTURE_SCHEMA' => self::schema('list.json')]];
     }
 
     /**
