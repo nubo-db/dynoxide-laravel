@@ -1,6 +1,6 @@
 {
     "name": "nubo-db/dynoxide-laravel",
-    "description": "Run Laravel's DynamoDB cache, sessions and failed jobs against Dynoxide in tests and local development.",
+    "description": "Run Laravel's DynamoDB cache, sessions and failed jobs, and an app's own DynamoDB tables and clients, against Dynoxide in tests and local development.",
     "type": "library",
     "license": "MIT OR Apache-2.0",
     "keywords": ["laravel", "dynamodb", "dynoxide", "emulator", "testing", "cache"],

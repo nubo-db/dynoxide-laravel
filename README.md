@@ -1,19 +1,23 @@
 # Dynoxide for Laravel
 
-Run Laravel's DynamoDB cache, locks, rate limiter, sessions and failed jobs
-against [Dynoxide](https://github.com/nubo-db/dynoxide), a DynamoDB-compatible
+Run Laravel's DynamoDB cache, locks, rate limiter, sessions and failed jobs,
+and an app's own DynamoDB tables and clients, against
+[Dynoxide](https://github.com/nubo-db/dynoxide), a DynamoDB-compatible
 engine, in your tests and on your machine. It builds on the
 [core PHP package](https://github.com/nubo-db/dynoxide-php), which downloads,
 verifies and starts the Dynoxide binary, and adds the Laravel parts:
 
 - a testing trait, `UsesDynoxide`, that starts Dynoxide once per test
-  process, points the app's DynamoDB stores at it, creates the tables your
-  config names, and empties them after each test;
+  process, points the app's DynamoDB stores and its own DynamoDB clients at
+  it, creates the tables your config and schema file name, and empties them
+  after each test;
 - `php artisan dynoxide:serve`, which runs Dynoxide on port 8800 for local
   development, with those tables already created.
 
 It reads your app's own config, so custom table names, custom key attributes
-and extra `dynamodb` stores need no extra setup.
+and extra `dynamodb` stores need no extra setup. An app that keeps its own
+records in DynamoDB declares those tables in a schema file
+([below](#your-own-tables-and-clients)).
 
 ## Install
 
@@ -68,7 +72,8 @@ DynamoDB, and add the failed-job one if you want failed jobs there too:
 
 If nothing in the app uses DynamoDB (judged from `cache.default`,
 `cache.limiter`, the session driver and store, the stores behind a failover
-store among those, and `queue.failed.driver`), the trait prints a notice
+store among those, `queue.failed.driver`, the schema file and the DynamoDB
+clients the app binds), the trait prints a notice
 once per process naming these lines, so a suite that never touches
 Dynoxide doesn't pass quietly.
 
@@ -161,6 +166,86 @@ running server:
 $client = new DynamoDbClient($this->dynoxideServer()->clientConfig());
 ```
 
+### Your own tables and clients
+
+An app that keeps its own records in DynamoDB, rather than only using
+Laravel's drivers, usually binds a `DynamoDbClient` in a service provider and
+writes to tables no Laravel config names. The trait handles both.
+
+Declare the tables in a schema file and point `dynoxide.schema` at it, with
+`DYNOXIDE_SCHEMA` in `phpunit.xml` or in a published `config/dynoxide.php`:
+
+```xml
+<env name="DYNOXIDE_SCHEMA" value="tests/dynamodb-tables.json"/>
+```
+
+A relative path is relative to the app's base path. The file holds one
+`{"Table": ...}` object or a list of them, as `aws dynamodb describe-table`
+prints them, so you can save a real table's description as it is. The trait
+copies only what CreateTable takes: the key schema and attribute types,
+global and local secondary indexes, the stream settings, the billing mode,
+throughput and table class. Read-only fields such as `TableStatus`, ARNs and
+counts are ignored. A file written by hand with CreateTable's own fields
+inside `{"Table": ...}` works too, and a top-level `BillingMode` wins over
+`BillingModeSummary`. Throughput with no billing mode means `PROVISIONED`,
+as it does to CreateTable. With neither, the table is `PAY_PER_REQUEST`.
+
+These tables are created, checked and emptied like the config's: created if
+they aren't there, emptied after each test and at the start of a process, and
+created again before the next test if a test deleted one. A table that's
+already there (from a database file, or the core extension's `schema`) must
+match the file on its key attributes and their types, and on each index's
+name and key, or the test fails with an error naming both. Projections,
+streams and billing may differ. New tables are waited for until they and
+their global secondary indexes are `ACTIVE`. If a cache store or
+`queue.failed` names a declared table, their keys must agree, and the
+declared definition is used.
+
+In each test the trait also points the app's own clients at the server. If
+the container has `Aws\DynamoDb\DynamoDbClient`,
+`Aws\DynamoDbStreams\DynamoDbStreamsClient` or `Aws\Sdk` bound (including
+`aws`, the name `aws/aws-sdk-php-laravel` binds), it extends the binding so
+the container hands out a client built from the server's settings. An
+instance `boot()` already resolved is replaced too. For `Aws\Sdk`, only the
+`DynamoDb` and `DynamoDbStreams` sections change, so S3, SQS and the rest keep
+their settings. Nothing is bound that your app didn't bind, and test doubles
+such as `$this->mock(DynamoDbClient::class)` are left alone.
+
+Then any DynamoDB client the container builds, under whatever name, must
+point at the server: one that points elsewhere fails the test, naming the
+endpoint it has. A client resolved during the test fails before its first
+call. One `boot()` resolved fails at the start of the test, though any call
+`boot()` made with it has already gone. That covers an endpoint hard-coded in
+a provider, read from a variable with another name, or held in a cached
+config that skips `env()`.
+
+To keep the app's clients as it builds them, turn the replacement off:
+
+```php
+protected function dynoxideReplacesClients(): bool
+{
+    return false;
+}
+```
+
+The check still runs, so a client that reads `DYNAMODB_ENDPOINT` passes and
+one pointed somewhere else fails. It's off only when the reset is off too.
+
+Some clients can't be reached:
+
+- A singleton that took the client in `boot()`, such as a repository built
+  with it, keeps the old one. Resolve the client when it's used rather than
+  in the constructor, or rebind the singleton in your test's `setUp()`.
+- A client built with `new DynamoDbClient(...)` outside the container, or
+  inside another package, isn't replaced or checked. Build it from
+  `$this->dynoxideServer()->clientConfig()` in tests.
+- Arguments passed where the Sdk makes a client win over the Sdk's own, so
+  `app('aws')->createDynamoDb(['endpoint' => ...])` keeps that endpoint.
+- The replaced clients use the server's endpoint, credentials and region, and
+  the trait's own timeouts (2 seconds to connect, 30 for an answer). The
+  app's `http` and `retries` settings, and anything else in an `Aws\Sdk`'s
+  `DynamoDb` section, aren't kept: the SDK gives no way to read them back.
+
 ### Options
 
 `dynoxideOptions()` takes the options the core package's `Dynoxide::start()`
@@ -211,8 +296,8 @@ A process runs one server, so every test case in it must return the same
 options, or the second one fails with an error naming both classes. Put
 `dynoxideOptions()` on the base `TestCase` too.
 
-Unless the reset is off, the trait also empties the config's tables at the
-start of a process, so items left in a database file by an earlier run don't
+Unless the reset is off, the trait also empties the config's and the schema
+file's tables at the start of a process, so items left in a database file by an earlier run don't
 reach the first test.
 
 ### Reading the cache in `boot()`
@@ -286,9 +371,12 @@ server the extension started rather than starting one of its own:
 </extensions>
 ```
 
-It still repoints the app's stores at that server, creates any table the
-schema didn't, and empties the config's tables after each test, including
-ones the schema file created. The extension's parameters decide the database
+It still repoints the app's stores and clients at that server, creates any
+table the schema didn't, and empties the tables the config and
+`dynoxide.schema` name after each test, including ones the extension's
+schema created. A table only the extension's schema names isn't emptied, so
+point `dynoxide.schema` at the same file to have the trait empty your own
+tables. The extension's parameters decide the database
 file and schema, so a test case that returns options from `dynoxideOptions()`
 fails with an error saying they belong in `phpunit.xml`.
 
@@ -302,7 +390,7 @@ own, without the extension's schema.
 ## Local development
 
 `php artisan dynoxide:serve` runs Dynoxide in the foreground with your app's
-tables already created:
+tables already created, including those `dynoxide.schema` declares:
 
 ```console
 $ php artisan dynoxide:serve
@@ -352,7 +440,7 @@ The data lives in memory and goes when the command stops. The options are:
 | `--db-path` | Keep the data in this file, so it survives a restart. Defaults to `DYNOXIDE_DB_PATH`. |
 | `--timeout` | Seconds to wait for Dynoxide to be ready. Defaults to 10, or `DYNOXIDE_START_TIMEOUT`. |
 | `--strict-timing` | Have tables and indexes pass through `CREATING`, `UPDATING` and `DELETING` as in DynamoDB, rather than being ready at once. Off unless `DYNOXIDE_STRICT_TIMING` is true. Needs Dynoxide 1.9.0 or later. |
-| `--no-tables` | Start without creating the app's tables. |
+| `--no-tables` | Start without creating the app's tables, the schema file's included. |
 
 The first time Dynoxide 1.9.0 or later opens a `--db-path` file an older
 version wrote, it upgrades the file before it's ready. That's usually over in
