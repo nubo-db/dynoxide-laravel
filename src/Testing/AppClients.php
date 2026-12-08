@@ -66,10 +66,10 @@ final class AppClients
     public static function guard(Application $app, Server $server, bool $replacesClients = true): void
     {
         foreach (self::ABSTRACTS as $abstract) {
-            $app->afterResolving($abstract, static function (mixed $client) use ($app, $abstract, $server, $replacesClients): void {
+            $app->afterResolving($abstract, static function (mixed $client) use ($app, $server, $replacesClients): void {
                 try {
-                    self::check($abstract, $client, $server, $replacesClients);
-                } catch (ConfigException $e) {
+                    self::check(self::nameOf($app, $client), $client, $server, $replacesClients);
+                } catch (\Throwable $e) {
                     // A shared client is cached before this runs, so it would
                     // be handed out unchecked next time.
                     self::forget($app, $client);
@@ -143,6 +143,18 @@ final class AppClients
     }
 
     /**
+     * The name the container holds the client under, for the error. The
+     * container doesn't say which name it was resolving, and a non-shared
+     * client isn't held, so that one is described by its class.
+     */
+    private static function nameOf(Application $app, object $client): string
+    {
+        $name = array_search($client, self::instances($app), true);
+
+        return is_string($name) ? $name : $client::class . ' that the container built';
+    }
+
+    /**
      * Drops the client from every name the container holds it under, and
      * from the facades, so the next resolution builds it again and checks
      * it.
@@ -160,7 +172,7 @@ final class AppClients
     /**
      * @throws ConfigException
      */
-    private static function check(string $abstract, mixed $client, Server $server, bool $replacesClients): void
+    private static function check(string $name, mixed $client, Server $server, bool $replacesClients): void
     {
         if (self::isDouble($client)) {
             return;
@@ -179,16 +191,20 @@ final class AppClients
                 continue;
             }
 
+            // With the replacement on, anything bound as one of these already
+            // points at the server, so a client refused here is bound some
+            // other way. With it off, it may be either.
             $advice = $replacesClients
                 ? 'The UsesDynoxide trait points only the clients bound as %4$s at the server. Bind it as one of '
                     . 'those, or build it from dynoxideServer()->clientConfig().'
-                : 'The UsesDynoxide trait points %4$s at the server unless the test case opts out with '
-                    . 'dynoxideReplacesClients(). Remove that, or build the client from dynoxideServer()->clientConfig().';
+                : 'The UsesDynoxide trait points the clients bound as %4$s at the server, but this test case opts out '
+                    . 'with dynoxideReplacesClients(). Bind it as one of those and remove the opt-out, or build it from '
+                    . 'dynoxideServer()->clientConfig().';
 
             throw new ConfigException(sprintf(
                 "The app's %1\$s points at %2\$s, but the tests' Dynoxide server is at %3\$s, so %5\$s would read and "
                 . 'write somewhere other than Dynoxide. ' . $advice,
-                $client instanceof Sdk ? $abstract . ' (' . $which . ')' : $abstract,
+                $client instanceof Sdk ? $name . ' (' . $which . ')' : $name,
                 $endpoint,
                 $server->endpoint,
                 implode(', ', self::ABSTRACTS),

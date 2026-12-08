@@ -163,9 +163,10 @@ final class AppClientsTest extends TestCase
                 $this->app->make("{$abstract}-client");
                 $this->fail("expected the {$abstract} client to be refused");
             } catch (ConfigException $e) {
-                $this->assertStringContainsString(self::NOWHERE, $e->getMessage());
+                $name = $abstract === 'singleton' ? 'singleton-client' : 'Aws\DynamoDb\DynamoDbClient that the container built';
+                $this->assertStringStartsWith("The app's {$name} points at " . self::NOWHERE, $e->getMessage());
                 $this->assertStringContainsString($this->dynoxideServer()->endpoint, $e->getMessage());
-                $this->assertStringContainsString('dynoxideReplacesClients()', $e->getMessage());
+                $this->assertStringContainsString('opts out with dynoxideReplacesClients()', $e->getMessage());
             }
         }
         // A non-shared binding is checked each time it's built.
@@ -234,8 +235,8 @@ final class AppClientsTest extends TestCase
                 $this->app->make('dynamo');
                 $this->fail("expected resolution {$time} to be refused");
             } catch (ConfigException $e) {
-                $this->assertStringContainsString(self::NOWHERE, $e->getMessage());
-                $this->assertStringContainsString('Bind it as one of those', $e->getMessage());
+                $this->assertStringStartsWith("The app's dynamo points at " . self::NOWHERE, $e->getMessage());
+                $this->assertStringContainsString('points only the clients bound as', $e->getMessage());
             }
         }
     }
@@ -252,6 +253,16 @@ final class AppClientsTest extends TestCase
         $this->expectExceptionMessage("The app's dynamo points at " . self::NOWHERE);
 
         AppClients::guard($this->app, $this->dynoxideServer());
+    }
+
+    public function test_a_client_held_under_another_name_with_the_replacement_off_is_told_how_to_fix_it(): void
+    {
+        $this->app->instance('dynamo', self::nowhere(DynamoDbClient::class));
+
+        $this->expectException(ConfigException::class);
+        $this->expectExceptionMessage('Bind it as one of those and remove the opt-out');
+
+        AppClients::guard($this->app, $this->dynoxideServer(), false);
     }
 
     public function test_a_facade_used_in_boot_reaches_dynoxide(): void
