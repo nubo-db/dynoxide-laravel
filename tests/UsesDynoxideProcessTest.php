@@ -158,6 +158,25 @@ final class UsesDynoxideProcessTest extends PHPUnitTestCase
         $this->assertNotSame('http://127.0.0.1:1', $this->report($reports, 'ran')['endpoint']);
     }
 
+    /**
+     * A client boot() resolved under a name the trait doesn't replace fails
+     * the set-up with the replacement on. With the replacement and the reset
+     * both off, the guard is off too and the app's client is used as built.
+     */
+    public function test_a_client_under_another_name_fails_the_set_up_unless_the_guard_is_off(): void
+    {
+        [$code, $output, $reports] = $this->runSuite('Guard', env: ['FIXTURE_BIND_CLIENT' => 'elsewhere'], php: ['CACHE_STORE' => 'array']);
+
+        $this->assertNotSame(0, $code);
+        $this->assertSame([], $reports, 'the test never ran');
+        $this->assertStringContainsString("The app's dynamo points at http://127.0.0.1:1", $output);
+
+        [$code, $output, $reports] = $this->runSuite('Guard', env: ['FIXTURE_BIND_CLIENT' => 'nowhere', 'FIXTURE_REPLACE' => '0', 'FIXTURE_RESET' => '0'], php: ['CACHE_STORE' => 'array']);
+
+        $this->assertSame(0, $code, $output);
+        $this->assertSame('http://127.0.0.1:1', $this->report($reports, 'ran')['endpoint']);
+    }
+
     private static function schema(string $file): string
     {
         return (string) realpath(self::ROOT . "/tests/Fixtures/schemas/{$file}");

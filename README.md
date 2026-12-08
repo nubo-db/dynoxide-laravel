@@ -206,16 +206,19 @@ the container has `Aws\DynamoDb\DynamoDbClient`,
 `Aws\DynamoDbStreams\DynamoDbStreamsClient` or `Aws\Sdk` bound (including
 `aws`, the name `aws/aws-sdk-php-laravel` binds), it extends the binding so
 the container hands out a client built from the server's settings. An
-instance `boot()` already resolved is replaced too. For `Aws\Sdk`, only the
+instance `boot()` already resolved is replaced too, and so is one a facade
+fetched there. For `Aws\Sdk`, only the
 `DynamoDb` and `DynamoDbStreams` sections change, so S3, SQS and the rest keep
-their settings. Nothing is bound that your app didn't bind, and test doubles
-such as `$this->mock(DynamoDbClient::class)` are left alone.
+their settings. An app's own subclass of `DynamoDbClient` is rebuilt as that
+subclass. Nothing is bound that your app didn't bind, and test doubles (Mockery
+mocks and PHPUnit mocks and stubs) are left alone.
 
 Then any DynamoDB client the container builds, under whatever name, must
 point at the server: one that points elsewhere fails the test, naming the
 endpoint it has. A client resolved during the test fails before its first
-call. One `boot()` resolved fails at the start of the test, though any call
-`boot()` made with it has already gone. That covers an endpoint hard-coded in
+call, and every time it's resolved after that. One the container already
+holds when the test starts, from `boot()`, fails then, though any call `boot()`
+made with it has already gone. That covers an endpoint hard-coded in
 a provider, read from a variable with another name, or held in a cached
 config that skips `env()`.
 

@@ -15,6 +15,7 @@ final class ATest extends FixtureTestCase
 {
     public function test_uses_the_apps_client(): void
     {
-        FixtureReport::record('ran', ['endpoint' => (string) $this->app->make(DynamoDbClient::class)->getEndpoint()]);
+        $abstract = getenv('FIXTURE_BIND_CLIENT') === 'elsewhere' ? 'dynamo' : DynamoDbClient::class;
+        FixtureReport::record('ran', ['endpoint' => (string) $this->app->make($abstract)->getEndpoint()]);
     }
 }

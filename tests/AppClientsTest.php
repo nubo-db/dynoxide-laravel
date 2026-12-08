@@ -10,6 +10,7 @@ use Aws\Sdk;
 use Dynoxide\Laravel\Exception\ConfigException;
 use Dynoxide\Laravel\Testing\AppClients;
 use Dynoxide\Laravel\Testing\UsesDynoxide;
+use Dynoxide\Laravel\Tests\Fixtures\AppDynamoDb;
 use Dynoxide\Laravel\Tests\Fixtures\AppDynamoDbClient;
 use Illuminate\Foundation\Application;
 use Mockery\MockInterface;
@@ -48,12 +49,15 @@ final class AppClientsTest extends TestCase
         'test_opted_out_a_mock_bound_before_the_set_up_is_left_alone' => 'bindAMock',
         'test_a_client_bound_under_another_name_is_checked_but_not_replaced' => 'bindUnderAnotherName',
         'test_a_client_bound_but_never_resolved_is_not_resolved_to_check_it' => 'bindASingleton',
+        'test_a_facade_used_in_boot_reaches_dynoxide' => 'useAFacadeInBoot',
+        'test_opted_out_an_sdk_or_streams_client_pointing_elsewhere_is_refused' => 'bindAnSdkAndAStreamsClient',
     ];
 
     private const OPTED_OUT = [
         'test_opted_out_a_client_resolved_in_the_test_that_points_elsewhere_fails_before_its_first_call',
         'test_opted_out_a_client_from_the_environment_passes',
         'test_opted_out_a_phpunit_stub_bound_before_the_set_up_is_left_alone',
+        'test_opted_out_an_sdk_or_streams_client_pointing_elsewhere_is_refused',
         'test_opted_out_a_mock_bound_before_the_set_up_is_left_alone',
     ];
 
@@ -152,7 +156,9 @@ final class AppClientsTest extends TestCase
 
     public function test_opted_out_a_client_resolved_in_the_test_that_points_elsewhere_fails_before_its_first_call(): void
     {
-        foreach (['singleton', 'bound'] as $abstract) {
+        // Each is refused every time it's resolved: a refused singleton
+        // isn't left in the container to be handed out unchecked.
+        foreach (['singleton', 'bound', 'singleton'] as $abstract) {
             try {
                 $this->app->make("{$abstract}-client");
                 $this->fail("expected the {$abstract} client to be refused");
@@ -223,10 +229,51 @@ final class AppClientsTest extends TestCase
 
     public function test_a_client_bound_under_another_name_is_checked_but_not_replaced(): void
     {
-        $this->expectException(ConfigException::class);
-        $this->expectExceptionMessage(self::NOWHERE);
+        foreach ([1, 2] as $time) {
+            try {
+                $this->app->make('dynamo');
+                $this->fail("expected resolution {$time} to be refused");
+            } catch (ConfigException $e) {
+                $this->assertStringContainsString(self::NOWHERE, $e->getMessage());
+                $this->assertStringContainsString('Bind it as one of those', $e->getMessage());
+            }
+        }
+    }
 
-        $this->app->make('dynamo');
+    /**
+     * Held under a name the trait doesn't replace, as boot() might leave
+     * it: the set-up refuses it.
+     */
+    public function test_a_client_held_under_another_name_fails_the_set_up(): void
+    {
+        $this->app->instance('dynamo', self::nowhere(DynamoDbClient::class));
+
+        $this->expectException(ConfigException::class);
+        $this->expectExceptionMessage("The app's dynamo points at " . self::NOWHERE);
+
+        AppClients::guard($this->app, $this->dynoxideServer());
+    }
+
+    public function test_a_facade_used_in_boot_reaches_dynoxide(): void
+    {
+        $this->assertSame($this->dynoxideServer()->endpoint, (string) AppDynamoDb::getEndpoint());
+    }
+
+    public function test_opted_out_an_sdk_or_streams_client_pointing_elsewhere_is_refused(): void
+    {
+        $refusals = [
+            Sdk::class => 'Aws\Sdk (its DynamoDB client) points at ' . self::NOWHERE,
+            DynamoDbStreamsClient::class => 'Aws\DynamoDbStreams\DynamoDbStreamsClient points at ' . self::NOWHERE,
+        ];
+        foreach ($refusals as $abstract => $message) {
+            try {
+                $this->app->make($abstract);
+                $this->fail("expected {$abstract} to be refused");
+            } catch (ConfigException $e) {
+                $this->assertStringContainsString($message, $e->getMessage());
+                $this->assertStringContainsString('dynoxideReplacesClients()', $e->getMessage());
+            }
+        }
     }
 
     public function test_a_client_bound_but_never_resolved_is_not_resolved_to_check_it(): void
@@ -284,6 +331,18 @@ final class AppClientsTest extends TestCase
     {
         $app->instance(DynamoDbClient::class, \Mockery::mock(DynamoDbClient::class));
         $app->booted(static fn (Application $app): DynamoDbClient => $app->make(DynamoDbClient::class));
+    }
+
+    private function useAFacadeInBoot(Application $app): void
+    {
+        $this->bindASingleton($app);
+        $app->booted(static fn (): string => (string) AppDynamoDb::getEndpoint());
+    }
+
+    private function bindAnSdkAndAStreamsClient(Application $app): void
+    {
+        $this->bindAnSdk($app);
+        $this->bindAStreamsClient($app);
     }
 
     private function bindASubclass(Application $app): void

@@ -29,9 +29,11 @@
   the table itself.
 - **An app that binds its own DynamoDB client gets it pointed at Dynoxide.**
   A test that relied on such a client reaching another endpoint now reaches
-  Dynoxide instead. Returning `false` from `dynoxideReplacesClients()` keeps
-  the app's client, but the check that it points at Dynoxide still runs
-  unless `dynoxideResetsTables()` returns `false` too.
+  Dynoxide instead. Any other DynamoDB client the container builds or holds,
+  under a name the trait doesn't replace, must point at Dynoxide or the test
+  fails. Returning `false` from `dynoxideReplacesClients()` keeps the app's
+  client, but that check still runs unless `dynoxideResetsTables()` returns
+  `false` too.
 
 ## [1.2.1] - 2026-12-05
 

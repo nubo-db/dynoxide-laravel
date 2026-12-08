@@ -118,7 +118,7 @@ final class DynoxideProcess
             AppClients::pointAt($app, $server);
         }
         if ($replacesClients || $resetsTables) {
-            AppClients::guard($app, $server);
+            AppClients::guard($app, $server, $replacesClients);
         }
         $definitions = TableDefinitions::fromConfig($config, $app->basePath());
         $tables->create($definitions);

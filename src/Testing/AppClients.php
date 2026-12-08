@@ -15,6 +15,7 @@ use Dynoxide\Server;
 use GuzzleHttp\Psr7\Uri;
 use GuzzleHttp\Psr7\UriNormalizer;
 use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Support\Facades\Facade;
 use Mockery\MockInterface;
 use PHPUnit\Framework\MockObject\Stub;
 
@@ -40,29 +41,50 @@ final class AppClients
      */
     public static function pointAt(Application $app, Server $server): void
     {
+        if (!self::bindsAny($app)) {
+            return;
+        }
         foreach (self::ABSTRACTS as $abstract) {
             if ($app->bound($abstract)) {
                 $app->extend($abstract, static fn (mixed $client): mixed => self::replace($client, $server));
             }
         }
+        // A facade boot() used holds the client it was given then, not the
+        // replacement the container now has.
+        Facade::clearResolvedInstances();
     }
 
     /**
-     * Checks the clients boot() resolved now, and each DynamoDB client the
-     * container builds from here on before it's handed out, so a client
-     * pointed elsewhere fails the test before its first call.
+     * Checks the DynamoDB clients the container already holds, under any
+     * name, and each one it builds from here on before it's handed out, so
+     * a client pointed elsewhere fails the test before its first call.
      *
+     * @param bool $replacesClients whether the test case lets pointAt()
+     *        replace the app's clients, which decides what the error advises
      * @throws ConfigException when a resolved client points elsewhere
      */
-    public static function guard(Application $app, Server $server): void
+    public static function guard(Application $app, Server $server, bool $replacesClients = true): void
     {
         foreach (self::ABSTRACTS as $abstract) {
-            $app->afterResolving($abstract, static function (mixed $client) use ($abstract, $server): void {
-                self::check($abstract, $client, $server);
+            $app->afterResolving($abstract, static function (mixed $client) use ($app, $abstract, $server, $replacesClients): void {
+                try {
+                    self::check($abstract, $client, $server, $replacesClients);
+                } catch (ConfigException $e) {
+                    // A shared client is cached before this runs, so it would
+                    // be handed out unchecked next time.
+                    self::forget($app, $client);
+
+                    throw $e;
+                }
             });
+            // A non-shared binding boot() resolved is built again here, and
+            // the callback above checks it.
             if ($app->resolved($abstract) && $app->bound($abstract)) {
-                self::check($abstract, $app->make($abstract), $server);
+                $app->make($abstract);
             }
+        }
+        foreach (self::instances($app) as $name => $client) {
+            self::check($name, $client, $server, $replacesClients);
         }
     }
 
@@ -109,9 +131,36 @@ final class AppClients
     }
 
     /**
+     * The objects the container holds, by the name they're held under. The
+     * container has no public way to list them.
+     *
+     * @return array<string, mixed>
+     */
+    private static function instances(Application $app): array
+    {
+        /** @var array<string, mixed> */
+        return (fn (): array => $this->instances)->call($app);
+    }
+
+    /**
+     * Drops the client from every name the container holds it under, and
+     * from the facades, so the next resolution builds it again and checks
+     * it.
+     */
+    private static function forget(Application $app, mixed $client): void
+    {
+        foreach (self::instances($app) as $name => $instance) {
+            if ($instance === $client) {
+                $app->forgetInstance($name);
+            }
+        }
+        Facade::clearResolvedInstances();
+    }
+
+    /**
      * @throws ConfigException
      */
-    private static function check(string $abstract, mixed $client, Server $server): void
+    private static function check(string $abstract, mixed $client, Server $server, bool $replacesClients): void
     {
         if (self::isDouble($client)) {
             return;
@@ -130,16 +179,20 @@ final class AppClients
                 continue;
             }
 
+            $advice = $replacesClients
+                ? 'The UsesDynoxide trait points only the clients bound as %4$s at the server. Bind it as one of '
+                    . 'those, or build it from dynoxideServer()->clientConfig().'
+                : 'The UsesDynoxide trait points %4$s at the server unless the test case opts out with '
+                    . 'dynoxideReplacesClients(). Remove that, or build the client from dynoxideServer()->clientConfig().';
+
             throw new ConfigException(sprintf(
-                "The app's %s points at %s, but the tests' Dynoxide server is at %s, so %s would read and write "
-                . 'somewhere other than Dynoxide. The UsesDynoxide trait points %s at the server unless the test case opts '
-                . 'out with dynoxideReplacesClients(). Remove that, or build the client from '
-                . 'dynoxideServer()->clientConfig().',
-                $abstract === Sdk::class ? 'Aws\Sdk (' . $which . ')' : $abstract,
+                "The app's %1\$s points at %2\$s, but the tests' Dynoxide server is at %3\$s, so %5\$s would read and "
+                . 'write somewhere other than Dynoxide. ' . $advice,
+                $client instanceof Sdk ? $abstract . ' (' . $which . ')' : $abstract,
                 $endpoint,
                 $server->endpoint,
-                $abstract === Sdk::class ? $which : 'it',
                 implode(', ', self::ABSTRACTS),
+                $client instanceof Sdk ? $which : 'it',
             ));
         }
     }
