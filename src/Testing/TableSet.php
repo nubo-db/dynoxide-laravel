@@ -6,6 +6,7 @@ namespace Dynoxide\Laravel\Testing;
 
 use Aws\DynamoDb\DynamoDbClient;
 use Aws\DynamoDb\Exception\DynamoDbException;
+use Dynoxide\Exception\TableResetException;
 use Dynoxide\Laravel\Exception\ConfigException;
 use Dynoxide\Laravel\TableDefinitions;
 use Dynoxide\Server;
@@ -21,9 +22,9 @@ final class TableSet
     /**
      * The tables emptied after each test: those the app's config and schema
      * file named, whether this process created them or found them, with what
-     * their keys must be and the key schema to delete by.
+     * their keys must be.
      *
-     * @var array<string, array{shape: array{key: list<string>, indexes: array<string, list<string>>}, keySchema: list<array{AttributeName: string, KeyType: string}>}>
+     * @var array<string, array{shape: array{key: list<string>, indexes: array<string, list<string>>}}>
      */
     private array $tables = [];
 
@@ -69,8 +70,6 @@ final class TableSet
         foreach ($definitions->toCreateTableInputs() as $input) {
             /** @var string $table */
             $table = $input['TableName'];
-            /** @var list<array{AttributeName: string, KeyType: string}> $keySchema */
-            $keySchema = $input['KeySchema'];
             $shape = TableDefinitions::keyShape($input);
             $source = $definitions->source($table) ?? 'the app\'s config';
 
@@ -102,7 +101,7 @@ final class TableSet
                 $this->mayHoldItems = true;
             }
 
-            $this->tables[$table] = ['shape' => $shape, 'keySchema' => $keySchema];
+            $this->tables[$table] = ['shape' => $shape];
         }
     }
 
@@ -158,31 +157,28 @@ final class TableSet
      * left in them, and remembers that a test that doesn't reset may leave
      * items behind.
      */
-    public function startTest(bool $resetsTables): void
+    public function startTest(bool $resetsTables, Server $server): void
     {
         if ($resetsTables && $this->mayHoldItems) {
-            $this->empty();
+            $this->empty($server);
         } elseif (!$resetsTables) {
             $this->mayHoldItems = true;
         }
     }
 
     /**
-     * Deletes every item in the tables the app's config and schema file named. Tables a test
-     * made for itself aren't touched.
+     * Deletes every item in the tables the app's config and schema file
+     * named, through the server, which reads each table's key itself. Tables
+     * a test made for itself aren't touched.
+     *
+     * @throws TableResetException when the server has stopped, doesn't answer or refuses a call
      */
-    public function empty(): void
+    public function empty(Server $server): void
     {
-        foreach ($this->tables as $table => ['keySchema' => $keySchema]) {
-            try {
-                $this->emptyTable($table, $keySchema);
-            } catch (DynamoDbException $e) {
-                if ($e->getAwsErrorCode() !== 'ResourceNotFoundException') {
-                    throw $e;
-                }
-                // A test deleted it. The next set-up creates it again.
-                unset($this->tables[$table]);
-            }
+        // A table a test deleted is passed over, and the next set-up creates
+        // it again.
+        foreach ($server->emptyTables(array_keys($this->tables)) as $missing) {
+            unset($this->tables[$missing]);
         }
         $this->mayHoldItems = false;
     }
@@ -196,37 +192,6 @@ final class TableSet
     public function created(): array
     {
         return $this->created;
-    }
-
-    /**
-     * @param list<array{AttributeName: string, KeyType: string}> $keySchema
-     */
-    private function emptyTable(string $table, array $keySchema): void
-    {
-        // Placeholders, because `key`, Laravel's default, is a reserved word.
-        $names = [];
-        foreach ($keySchema as $i => $key) {
-            $names["#k{$i}"] = $key['AttributeName'];
-        }
-        $scan = [
-            'TableName' => $table,
-            'ProjectionExpression' => implode(', ', array_keys($names)),
-            'ExpressionAttributeNames' => $names,
-        ];
-
-        do {
-            $page = $this->client->scan($scan);
-            foreach (array_chunk($page['Items'] ?? [], 25) as $items) {
-                $requests = array_map(static fn (array $key): array => ['DeleteRequest' => ['Key' => $key]], $items);
-                for ($attempt = 0; $requests !== []; $attempt++) {
-                    if ($attempt === 10) {
-                        throw new \RuntimeException("Dynoxide didn't delete every item from the table \"{$table}\" after 10 attempts.");
-                    }
-                    $requests = $this->client->batchWriteItem(['RequestItems' => [$table => $requests]])['UnprocessedItems'][$table] ?? [];
-                }
-            }
-            $scan['ExclusiveStartKey'] = $page['LastEvaluatedKey'] ?? null;
-        } while ($scan['ExclusiveStartKey'] !== null);
     }
 
     /**

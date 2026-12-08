@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+Needs `nubo-db/dynoxide` 1.9.0.1 or later, which empties tables for the trait.
+
 ### Added
 
 - **An app's own tables, from a schema file.** `dynoxide.schema` in
@@ -34,6 +36,11 @@
   Dynoxide or the test fails. Returning `false` from `dynoxideReplacesClients()` keeps the app's
   client, but that check still runs unless `dynoxideResetsTables()` returns
   `false` too.
+- **The core package empties the tables.** The reset calls
+  `Server::emptyTables()` rather than scanning and deleting itself. A reset
+  that fails, because the server stopped, didn't answer or refused a call,
+  now throws the core's `TableResetException` rather than an AWS SDK
+  exception.
 
 ## [1.2.1] - 2026-12-05
 

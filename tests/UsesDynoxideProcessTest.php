@@ -521,7 +521,7 @@ final class UsesDynoxideProcessTest extends PHPUnitTestCase
         $this->assertSame(0, $code, $output);
         $this->assertNotContains('cache', $this->report($reports, 'AOffDeletes')['tables']);
         $this->assertNotContains('cache', $this->report($reports, 'COnDeletes')['tables']);
-        foreach (['BOffWrites', 'DOnWrites'] as $label) {
+        foreach (['BOffWrites', 'DOnRekeys', 'EOnWrites'] as $label) {
             $report = $this->report($reports, $label);
             $this->assertContains('cache', $report['tables'], $label);
             $this->assertSame('yes', $report['value'], $label);

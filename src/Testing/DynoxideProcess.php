@@ -122,7 +122,7 @@ final class DynoxideProcess
         }
         $definitions = TableDefinitions::fromConfig($config, $app->basePath());
         $tables->create($definitions);
-        $tables->startTest($resetsTables);
+        $tables->startTest($resetsTables, $server);
 
         // PHPUnit fails a test whose separate process writes to stderr.
         if (!self::$noticed && !self::inSeparateProcess() && !AppStores::usesDynamoDb($config) && !$definitions->declaresTables() && !AppClients::bindsAny($app)) {
@@ -139,7 +139,7 @@ final class DynoxideProcess
     public static function emptyTables(): void
     {
         if (self::$server?->isRunning()) {
-            self::$tables?->empty();
+            self::$tables?->empty(self::$server);
         }
     }
 
