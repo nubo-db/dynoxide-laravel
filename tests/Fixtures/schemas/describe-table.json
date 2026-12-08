@@ -1,0 +1,56 @@
+{
+    "Table": {
+        "AttributeDefinitions": [
+            {"AttributeName": "pk", "AttributeType": "S"},
+            {"AttributeName": "sk", "AttributeType": "N"},
+            {"AttributeName": "gsi1pk", "AttributeType": "S"},
+            {"AttributeName": "created", "AttributeType": "N"}
+        ],
+        "TableName": "items",
+        "KeySchema": [
+            {"AttributeName": "pk", "KeyType": "HASH"},
+            {"AttributeName": "sk", "KeyType": "RANGE"}
+        ],
+        "TableStatus": "ACTIVE",
+        "CreationDateTime": "2026-12-01T10:00:00.000000+00:00",
+        "ProvisionedThroughput": {"NumberOfDecreasesToday": 0, "ReadCapacityUnits": 0, "WriteCapacityUnits": 0},
+        "TableSizeBytes": 1024,
+        "ItemCount": 7,
+        "TableArn": "arn:aws:dynamodb:eu-west-2:000000000000:table/items",
+        "TableId": "00000000-0000-0000-0000-000000000000",
+        "BillingModeSummary": {"BillingMode": "PAY_PER_REQUEST", "LastUpdateToPayPerRequestDateTime": "2026-12-01T10:00:00.000000+00:00"},
+        "LocalSecondaryIndexes": [
+            {
+                "IndexName": "by-created",
+                "KeySchema": [
+                    {"AttributeName": "pk", "KeyType": "HASH"},
+                    {"AttributeName": "created", "KeyType": "RANGE"}
+                ],
+                "Projection": {"ProjectionType": "KEYS_ONLY"},
+                "IndexSizeBytes": 0,
+                "ItemCount": 0,
+                "IndexArn": "arn:aws:dynamodb:eu-west-2:000000000000:table/items/index/by-created"
+            }
+        ],
+        "GlobalSecondaryIndexes": [
+            {
+                "IndexName": "gsi1",
+                "KeySchema": [
+                    {"AttributeName": "gsi1pk", "KeyType": "HASH"},
+                    {"AttributeName": "sk", "KeyType": "RANGE"}
+                ],
+                "Projection": {"ProjectionType": "INCLUDE", "NonKeyAttributes": ["name"]},
+                "IndexStatus": "ACTIVE",
+                "ProvisionedThroughput": {"NumberOfDecreasesToday": 0, "ReadCapacityUnits": 0, "WriteCapacityUnits": 0},
+                "IndexSizeBytes": 0,
+                "ItemCount": 0,
+                "IndexArn": "arn:aws:dynamodb:eu-west-2:000000000000:table/items/index/gsi1"
+            }
+        ],
+        "StreamSpecification": {"StreamEnabled": true, "StreamViewType": "NEW_AND_OLD_IMAGES"},
+        "LatestStreamLabel": "2026-12-01T10:00:00.000",
+        "LatestStreamArn": "arn:aws:dynamodb:eu-west-2:000000000000:table/items/stream/2026-12-01T10:00:00.000",
+        "TableClassSummary": {"TableClass": "STANDARD"},
+        "DeletionProtectionEnabled": false
+    }
+}

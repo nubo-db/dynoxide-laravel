@@ -1,0 +1,21 @@
+{
+    "Table": {
+        "TableName": "ledger",
+        "KeySchema": [
+            {
+                "AttributeName": "id",
+                "KeyType": "HASH"
+            }
+        ],
+        "AttributeDefinitions": [
+            {
+                "AttributeName": "id",
+                "AttributeType": "S"
+            }
+        ],
+        "ProvisionedThroughput": {
+            "ReadCapacityUnits": 4,
+            "WriteCapacityUnits": 2
+        }
+    }
+}

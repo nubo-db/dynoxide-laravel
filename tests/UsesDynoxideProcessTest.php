@@ -101,6 +101,87 @@ final class UsesDynoxideProcessTest extends PHPUnitTestCase
         $this->assertSame(1, substr_count($output, ', listening on '), $output);
     }
 
+    public function test_a_declared_table_is_created_and_emptied_by_its_whole_key(): void
+    {
+        [$code, $output, $reports] = $this->runSuite('Declared', env: ['FIXTURE_SCHEMA' => self::schema('mixed.json')], php: ['CACHE_STORE' => 'array']);
+
+        $this->assertSame(0, $code, $output);
+        $written = $this->report($reports, 'written');
+        $this->assertSame(1, $written['created']['records'] ?? null);
+        $this->assertSame(['gsi1', 'gsi2'], $written['indexes']);
+        $this->assertSame('NEW_AND_OLD_IMAGES', $written['stream']);
+        $this->assertSame(60, $written['after']);
+        $this->assertSame(0, $this->report($reports, 'gone')['records']);
+        $this->assertStringNotContainsString('nothing in this app uses DynamoDB', $output);
+    }
+
+    /**
+     * The extension and the trait read one schema file. The extension makes
+     * the table, and the trait checks its keys and empties it, at the start
+     * of the run as well as between tests.
+     */
+    public function test_a_table_the_extensions_schema_made_is_checked_and_emptied_by_the_trait(): void
+    {
+        $db = $this->dir() . '/declared.db';
+        $extension = ['schema' => self::schema('mixed.json'), 'db-path' => $db];
+        $env = ['FIXTURE_SCHEMA' => self::schema('mixed.json')];
+
+        [$code, $output] = $this->runSuite('Declared', env: $env + ['FIXTURE_RESET' => '0'], php: ['CACHE_STORE' => 'array'], extension: $extension);
+        $this->assertSame(0, $code, $output);
+
+        [$code, $output, $reports] = $this->runSuite('Declared', env: $env, php: ['CACHE_STORE' => 'array'], extension: $extension);
+
+        $this->assertSame(0, $code, $output);
+        $written = $this->report($reports, 'written');
+        $this->assertSame(0, $written['before'], 'the earlier run\'s items are gone before the first test');
+        $this->assertSame([], $written['created'], 'the extension had made the table');
+        $this->assertSame(0, $this->report($reports, 'gone')['records']);
+    }
+
+    /**
+     * With the replacement off, a client boot() resolved that points
+     * elsewhere fails the set-up, so the test never runs. With it on, the
+     * same app passes.
+     */
+    public function test_an_app_client_pointing_elsewhere_fails_the_set_up_unless_it_is_replaced(): void
+    {
+        [$code, $output, $reports] = $this->runSuite('Guard', env: ['FIXTURE_BIND_CLIENT' => 'nowhere', 'FIXTURE_REPLACE' => '0'], php: ['CACHE_STORE' => 'array']);
+
+        $this->assertNotSame(0, $code);
+        $this->assertSame([], $reports, 'the test never ran');
+        $this->assertStringContainsString('Aws\\DynamoDb\\DynamoDbClient points at http://127.0.0.1:1', $output);
+        $this->assertStringContainsString('dynoxideReplacesClients()', $output);
+
+        [$code, $output, $reports] = $this->runSuite('Guard', env: ['FIXTURE_BIND_CLIENT' => 'nowhere'], php: ['CACHE_STORE' => 'array']);
+
+        $this->assertSame(0, $code, $output);
+        $this->assertNotSame('http://127.0.0.1:1', $this->report($reports, 'ran')['endpoint']);
+    }
+
+    /**
+     * A client boot() resolved under a name the trait doesn't replace fails
+     * the set-up with the replacement on. With the replacement and the reset
+     * both off, the guard is off too and the app's client is used as built.
+     */
+    public function test_a_client_under_another_name_fails_the_set_up_unless_the_guard_is_off(): void
+    {
+        [$code, $output, $reports] = $this->runSuite('Guard', env: ['FIXTURE_BIND_CLIENT' => 'elsewhere'], php: ['CACHE_STORE' => 'array']);
+
+        $this->assertNotSame(0, $code);
+        $this->assertSame([], $reports, 'the test never ran');
+        $this->assertStringContainsString("The app's dynamo points at http://127.0.0.1:1", $output);
+
+        [$code, $output, $reports] = $this->runSuite('Guard', env: ['FIXTURE_BIND_CLIENT' => 'nowhere', 'FIXTURE_REPLACE' => '0', 'FIXTURE_RESET' => '0'], php: ['CACHE_STORE' => 'array']);
+
+        $this->assertSame(0, $code, $output);
+        $this->assertSame('http://127.0.0.1:1', $this->report($reports, 'ran')['endpoint']);
+    }
+
+    private static function schema(string $file): string
+    {
+        return (string) realpath(self::ROOT . "/tests/Fixtures/schemas/{$file}");
+    }
+
     public function test_a_failed_extension_fails_the_tests_and_no_second_server_starts(): void
     {
         [$code, $output, $reports] = $this->runSuite('Extension', extension: ['binary' => $this->dir() . '/no-such-dynoxide']);
@@ -214,6 +295,8 @@ final class UsesDynoxideProcessTest extends PHPUnitTestCase
         yield 'sessions' => [['CACHE_STORE' => 'array', 'SESSION_DRIVER' => 'dynamodb'], []];
         yield 'failed jobs' => [['CACHE_STORE' => 'array', 'QUEUE_FAILED_DRIVER' => 'dynamodb'], []];
         yield 'the rate limiter' => [['CACHE_STORE' => 'array'], ['FIXTURE_LIMITER' => 'dynamodb']];
+        yield 'declared tables' => [['CACHE_STORE' => 'array'], ['FIXTURE_SCHEMA' => self::schema('list.json')]];
+        yield 'a DynamoDB client of its own' => [['CACHE_STORE' => 'array'], ['FIXTURE_BIND_CLIENT' => '1']];
     }
 
     /**
@@ -438,7 +521,7 @@ final class UsesDynoxideProcessTest extends PHPUnitTestCase
         $this->assertSame(0, $code, $output);
         $this->assertNotContains('cache', $this->report($reports, 'AOffDeletes')['tables']);
         $this->assertNotContains('cache', $this->report($reports, 'COnDeletes')['tables']);
-        foreach (['BOffWrites', 'DOnWrites'] as $label) {
+        foreach (['BOffWrites', 'DOnRekeys', 'EOnWrites'] as $label) {
             $report = $this->report($reports, $label);
             $this->assertContains('cache', $report['tables'], $label);
             $this->assertSame('yes', $report['value'], $label);

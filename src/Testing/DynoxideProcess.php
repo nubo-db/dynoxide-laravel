@@ -91,10 +91,14 @@ final class DynoxideProcess
     }
 
     /**
-     * Points the app's DynamoDB stores at the server, drops anything boot()
-     * resolved with the old settings, and creates the tables the config names.
+     * Points the app's DynamoDB stores and, unless the test case opts out,
+     * its own DynamoDB clients at the server, drops anything boot() resolved
+     * with the old settings, and creates the tables the config and schema
+     * file name. Unless the test case turns off both the client replacement
+     * and the reset, any DynamoDB client the app resolves must point at the
+     * server.
      */
-    public static function prepare(Application $app, bool $resetsTables): void
+    public static function prepare(Application $app, bool $resetsTables, bool $replacesClients = true): void
     {
         /** @var Server $server */
         $server = self::$server;
@@ -110,25 +114,32 @@ final class DynoxideProcess
 
         AppStores::pointAt($config, $server);
         AppStores::forgetResolved($app, $config);
-        $tables->create(TableDefinitions::fromConfig($config));
-        $tables->startTest($resetsTables);
+        if ($replacesClients) {
+            AppClients::pointAt($app, $server);
+        }
+        if ($replacesClients || $resetsTables) {
+            AppClients::guard($app, $server, $replacesClients);
+        }
+        $definitions = TableDefinitions::fromConfig($config, $app->basePath());
+        $tables->create($definitions);
+        $tables->startTest($resetsTables, $server);
 
         // PHPUnit fails a test whose separate process writes to stderr.
-        if (!self::$noticed && !self::inSeparateProcess() && !AppStores::usesDynamoDb($config)) {
+        if (!self::$noticed && !self::inSeparateProcess() && !AppStores::usesDynamoDb($config) && !$definitions->declaresTables() && !AppClients::bindsAny($app)) {
             self::$noticed = true;
             fwrite(defined('STDERR') ? STDERR : fopen('php://stderr', 'w'), AppStores::notice($config));
         }
     }
 
     /**
-     * Deletes every item in the tables the app's config named. Tables a test
+     * Deletes every item in the tables the app's config and schema file named. Tables a test
      * made for itself aren't touched. A server that has stopped is left
      * alone: the next set-up says it has stopped.
      */
     public static function emptyTables(): void
     {
         if (self::$server?->isRunning()) {
-            self::$tables?->empty();
+            self::$tables?->empty(self::$server);
         }
     }
 

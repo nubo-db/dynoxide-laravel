@@ -64,7 +64,7 @@ final class ServeCommand extends Command
             $timeout = $this->timeout();
             $strictTiming = $this->strictTiming();
             $dbPath = $this->dbPath();
-            $tables = $this->option('no-tables') ? null : TableDefinitions::fromConfig($this->laravel['config']);
+            $tables = $this->option('no-tables') ? null : TableDefinitions::fromConfig($this->laravel['config'], $this->laravel->basePath());
             $binary = Dynoxide::locate();
             if ($strictTiming && version_compare((string) preg_replace('/[-+].*$/', '', $binary->version), self::STRICT_TIMING_SINCE, '<')) {
                 throw new \InvalidArgumentException(

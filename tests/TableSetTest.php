@@ -9,6 +9,8 @@ use Aws\DynamoDb\DynamoDbClient;
 use Aws\DynamoDb\Exception\DynamoDbException;
 use Aws\MockHandler;
 use Aws\Result;
+use Dynoxide\Dynoxide;
+use Dynoxide\Exception\TableResetException;
 use Dynoxide\Laravel\TableDefinitions;
 use Dynoxide\Laravel\Testing\TableSet;
 use Illuminate\Config\Repository;
@@ -90,6 +92,7 @@ final class TableSetTest extends PHPUnitTestCase
                 'DescribeTable' => new Result(['Table' => [
                     'TableStatus' => $creating ? 'CREATING' : 'ACTIVE',
                     'KeySchema' => [['AttributeName' => 'key', 'KeyType' => 'HASH']],
+                    'AttributeDefinitions' => [['AttributeName' => 'key', 'AttributeType' => 'S']],
                 ]]),
                 default => new Result([]),
             };
@@ -124,13 +127,135 @@ final class TableSetTest extends PHPUnitTestCase
         $tables = new TableSet($this->client($mock));
         $mock->append(
             static fn (CommandInterface $command): DynamoDbException => new DynamoDbException('in use', $command, ['code' => 'ResourceInUseException']),
-            new Result(['Table' => ['KeySchema' => [['AttributeName' => 'key', 'KeyType' => 'HASH']]]]),
+            new Result(['Table' => [
+                'KeySchema' => [['AttributeName' => 'key', 'KeyType' => 'HASH']],
+                'AttributeDefinitions' => [['AttributeName' => 'key', 'AttributeType' => 'S']],
+            ]]),
         );
 
         $tables->create(self::definitions());
 
         $this->assertSame(['CreateTable', 'DescribeTable'], $this->sent);
         $this->assertSame([], $tables->created());
+    }
+
+    /**
+     * A table found already there must match on key types and index keys as
+     * well as key names. Projections may differ.
+     *
+     * @return iterable<string, array{array<string, mixed>, string|null}>
+     */
+    public static function existingTables(): iterable
+    {
+        $declared = self::declaredTable();
+
+        yield 'the same table' => [$declared, null];
+        yield 'another projection' => [
+            ['GlobalSecondaryIndexes' => [['Projection' => ['ProjectionType' => 'KEYS_ONLY']] + $declared['GlobalSecondaryIndexes'][0]]] + $declared,
+            null,
+        ];
+        yield 'a string sort key' => [
+            ['AttributeDefinitions' => [['AttributeName' => 'pk', 'AttributeType' => 'S'], ['AttributeName' => 'sk', 'AttributeType' => 'S'], ['AttributeName' => 'g', 'AttributeType' => 'S']]] + $declared,
+            'pk HASH (S), sk RANGE (S); index by-g on g HASH (S), since it was made by an earlier run',
+        ];
+        yield 'no index' => [
+            array_diff_key($declared, ['GlobalSecondaryIndexes' => true]),
+            'is keyed on pk HASH (S), sk RANGE (N), since',
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $existing
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('existingTables')]
+    public function test_a_declared_table_already_there_has_its_keys_and_index_keys_checked(array $existing, ?string $mismatch): void
+    {
+        $mock = new MockHandler();
+        $tables = new TableSet($this->client($mock));
+        $mock->append(
+            static fn (CommandInterface $command): DynamoDbException => new DynamoDbException('in use', $command, ['code' => 'ResourceInUseException']),
+            new Result(['Table' => $existing]),
+        );
+
+        try {
+            $tables->create(self::declared());
+            $this->assertNull($mismatch, 'expected a key mismatch');
+        } catch (\Dynoxide\Laravel\Exception\ConfigException $e) {
+            $this->assertNotNull($mismatch, $e->getMessage());
+            $this->assertStringContainsString($mismatch, $e->getMessage());
+            $this->assertStringContainsString('the schema file', $e->getMessage());
+        }
+    }
+
+    /**
+     * DynamoDB can report a table ACTIVE while an index on it is still
+     * being created, and a query on that index fails until it's ready.
+     */
+    public function test_a_new_table_is_described_until_its_indexes_are_active_too(): void
+    {
+        $mock = new MockHandler();
+        $tables = new TableSet($this->client($mock));
+        $mock->append(
+            new Result([]),
+            new Result(['Table' => ['TableStatus' => 'ACTIVE', 'GlobalSecondaryIndexes' => [['IndexName' => 'by-g', 'IndexStatus' => 'CREATING']]]]),
+            new Result(['Table' => ['TableStatus' => 'ACTIVE', 'GlobalSecondaryIndexes' => [['IndexName' => 'by-g', 'IndexStatus' => 'ACTIVE']]]]),
+        );
+
+        $tables->create(self::declared());
+
+        $this->assertSame(['CreateTable', 'DescribeTable', 'DescribeTable'], $this->sent);
+    }
+
+    /**
+     * A reset that fails leaves items behind, so the next test that resets
+     * tries again before it starts rather than running on them.
+     */
+    public function test_after_a_failed_reset_the_next_test_empties_the_tables_first(): void
+    {
+        $server = Dynoxide::start(['binary' => getenv('DYNOXIDE_BINARY') ?: null, 'log' => static function (): void {}]);
+        $tables = new TableSet(TableSet::clientFor($server));
+        $tables->create(self::definitions());
+        $tables->startTest(true, $server);
+        $server->stop();
+
+        try {
+            $tables->empty($server);
+            $this->fail('expected the reset to fail');
+        } catch (TableResetException) {
+        }
+
+        $this->expectException(TableResetException::class);
+        $tables->startTest(true, $server);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private static function declaredTable(): array
+    {
+        return [
+            'TableName' => 'items',
+            'KeySchema' => [['AttributeName' => 'pk', 'KeyType' => 'HASH'], ['AttributeName' => 'sk', 'KeyType' => 'RANGE']],
+            'AttributeDefinitions' => [
+                ['AttributeName' => 'pk', 'AttributeType' => 'S'],
+                ['AttributeName' => 'sk', 'AttributeType' => 'N'],
+                ['AttributeName' => 'g', 'AttributeType' => 'S'],
+            ],
+            'GlobalSecondaryIndexes' => [[
+                'IndexName' => 'by-g',
+                'KeySchema' => [['AttributeName' => 'g', 'KeyType' => 'HASH']],
+                'Projection' => ['ProjectionType' => 'ALL'],
+            ]],
+            'BillingModeSummary' => ['BillingMode' => 'PAY_PER_REQUEST'],
+        ];
+    }
+
+    private static function declared(): TableDefinitions
+    {
+        $file = sys_get_temp_dir() . '/dynoxide-table-set-test-schema.json';
+        file_put_contents($file, json_encode(['Table' => self::declaredTable()], JSON_THROW_ON_ERROR));
+
+        return TableDefinitions::fromConfig(new Repository(['dynoxide' => ['schema' => $file]]));
     }
 
     private function client(MockHandler $mock): DynamoDbClient

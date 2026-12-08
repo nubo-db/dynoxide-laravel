@@ -14,6 +14,8 @@ use PHPUnit\Framework\Attributes\DataProvider;
 
 final class TableDefinitionsTest extends TestCase
 {
+    private const SCHEMAS = __DIR__ . '/Fixtures/schemas';
+
     public function test_laravel_default_config_with_the_dynamodb_cache_gives_one_table(): void
     {
         $this->app['config']->set('cache.default', 'dynamodb');
@@ -290,6 +292,105 @@ final class TableDefinitionsTest extends TestCase
             $fromCreateTable?->stop();
             @unlink($schema);
         }
+    }
+
+    public function test_declared_tables_follow_the_config_tables(): void
+    {
+        $tables = TableDefinitions::fromConfig(self::config([
+            'cache' => ['default' => 'dynamodb', 'stores' => ['dynamodb' => ['driver' => 'dynamodb', 'table' => 'cache']]],
+            'dynoxide' => ['schema' => self::SCHEMAS . '/list.json'],
+        ]));
+
+        $this->assertSame(['cache', 'orders', 'customers'], $tables->names());
+        $this->assertTrue($tables->declaresTables());
+        $this->assertSame('cache.stores.dynamodb', $tables->source('cache'));
+        $this->assertStringContainsString('list.json', (string) $tables->source('orders'));
+    }
+
+    public function test_config_tables_alone_declare_nothing(): void
+    {
+        $tables = TableDefinitions::fromConfig(self::config([
+            'cache' => ['default' => 'dynamodb', 'stores' => ['dynamodb' => ['driver' => 'dynamodb', 'table' => 'cache']]],
+            'dynoxide' => ['schema' => null],
+        ]));
+
+        $this->assertFalse($tables->declaresTables());
+        $this->assertSame([self::hashTable('cache', 'key')], $tables->toCreateTableInputs());
+    }
+
+    public function test_a_relative_schema_path_is_relative_to_the_base_path(): void
+    {
+        $tables = TableDefinitions::fromConfig(self::config(['dynoxide' => ['schema' => 'schemas/list.json']]), __DIR__ . '/Fixtures');
+
+        $this->assertSame(['orders', 'customers'], $tables->names());
+    }
+
+    public function test_a_schema_setting_that_is_not_a_path_is_reported(): void
+    {
+        $this->expectException(ConfigException::class);
+        $this->expectExceptionMessage('dynoxide.schema must be the path of a schema file, but it is array.');
+
+        TableDefinitions::fromConfig(self::config(['dynoxide' => ['schema' => ['list.json']]]));
+    }
+
+    /**
+     * A store and the schema file may share a table if they agree on its key.
+     * The declared definition is kept, so the indexes it carries survive.
+     */
+    public function test_a_store_on_a_declared_table_with_the_same_key_keeps_the_declared_definition(): void
+    {
+        $schema = self::tempSchema([
+            'TableName' => 'shared',
+            'KeySchema' => [['AttributeName' => 'key', 'KeyType' => 'HASH']],
+            'AttributeDefinitions' => [['AttributeName' => 'key', 'AttributeType' => 'S'], ['AttributeName' => 'g', 'AttributeType' => 'S']],
+            'GlobalSecondaryIndexes' => [['IndexName' => 'by-g', 'KeySchema' => [['AttributeName' => 'g', 'KeyType' => 'HASH']], 'Projection' => ['ProjectionType' => 'ALL']]],
+            'BillingModeSummary' => ['BillingMode' => 'PAY_PER_REQUEST'],
+        ]);
+
+        try {
+            $tables = TableDefinitions::fromConfig(self::config([
+                'cache' => ['default' => 'dynamodb', 'stores' => ['dynamodb' => ['driver' => 'dynamodb', 'table' => 'shared']]],
+                'dynoxide' => ['schema' => $schema],
+            ]));
+        } finally {
+            @unlink($schema);
+        }
+
+        $this->assertSame(['shared'], $tables->names());
+        $this->assertSame('by-g', $tables->toCreateTableInputs()[0]['GlobalSecondaryIndexes'][0]['IndexName']);
+    }
+
+    public function test_a_store_on_a_declared_table_with_another_key_type_is_reported(): void
+    {
+        $schema = self::tempSchema([
+            'TableName' => 'shared',
+            'KeySchema' => [['AttributeName' => 'key', 'KeyType' => 'HASH']],
+            'AttributeDefinitions' => [['AttributeName' => 'key', 'AttributeType' => 'N']],
+        ]);
+
+        try {
+            TableDefinitions::fromConfig(self::config([
+                'cache' => ['default' => 'dynamodb', 'stores' => ['dynamodb' => ['driver' => 'dynamodb', 'table' => 'shared']]],
+                'dynoxide' => ['schema' => $schema],
+            ]));
+            $this->fail('expected a ConfigException');
+        } catch (ConfigException $e) {
+            $this->assertStringContainsString('cache.stores.dynamodb and the schema file', $e->getMessage());
+            $this->assertStringContainsString('key HASH (S) and key HASH (N)', $e->getMessage());
+        } finally {
+            @unlink($schema);
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $table
+     */
+    private static function tempSchema(array $table): string
+    {
+        $file = (string) tempnam(sys_get_temp_dir(), 'dynoxide-schema-');
+        file_put_contents($file, json_encode(['Table' => $table], JSON_THROW_ON_ERROR));
+
+        return $file;
     }
 
     /**

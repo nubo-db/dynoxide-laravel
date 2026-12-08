@@ -8,13 +8,15 @@ use Dynoxide\Server;
 use PHPUnit\Framework\Attributes\Before;
 
 /**
- * Runs a test case's DynamoDB cache stores, locks, rate limiter, sessions and
- * failed jobs against Dynoxide.
+ * Runs a test case's DynamoDB cache stores, locks, rate limiter, sessions,
+ * failed jobs, its own DynamoDB tables and its own DynamoDB clients against
+ * Dynoxide.
  *
  * One server serves the whole PHP process, started by the first test that
  * needs it, or the one the Dynoxide PHPUnit extension started. Each test gets
- * the app's DynamoDB stores pointed at it, with the tables the app's config
- * names, and those tables are emptied after the test. The trait never changes
+ * the app's DynamoDB stores and its own DynamoDB clients pointed at it, with
+ * the tables the app's config and schema file name, and those tables are
+ * emptied after the test. The trait never changes
  * which drivers the app uses: phpunit.xml chooses those.
  *
  *     abstract class TestCase extends BaseTestCase
@@ -41,7 +43,7 @@ trait UsesDynoxide
     protected function setUpUsesDynoxide(): void
     {
         DynoxideProcess::server(static::class, $this->dynoxideOptions());
-        DynoxideProcess::prepare($this->app, $this->dynoxideResetsTables());
+        DynoxideProcess::prepare($this->app, $this->dynoxideResetsTables(), $this->dynoxideReplacesClients());
     }
 
     /**
@@ -73,6 +75,18 @@ trait UsesDynoxide
      * items from one test to the next.
      */
     protected function dynoxideResetsTables(): bool
+    {
+        return true;
+    }
+
+    /**
+     * Whether the app's own DynamoDbClient, DynamoDbStreamsClient and Aws\Sdk
+     * bindings are pointed at the server in each test. Return false to keep
+     * the app's clients as it builds them. Any DynamoDB client the app then
+     * resolves must still point at the server, unless the tables aren't
+     * reset either.
+     */
+    protected function dynoxideReplacesClients(): bool
     {
         return true;
     }

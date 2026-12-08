@@ -181,6 +181,16 @@ final class ServeCommandInProcessTest extends TestCase
             ->assertFailed();
     }
 
+    public function test_a_schema_file_that_is_not_there_names_its_path(): void
+    {
+        config(['dynoxide.schema' => 'no/such/schema.json']);
+        $this->useFake(['FAKE_DYNOXIDE_MODE' => 'never']);
+
+        $this->artisan('dynoxide:serve', ['--port' => 8899, '--timeout' => '1'])
+            ->expectsOutputToContain('no/such/schema.json, which doesn\'t exist')
+            ->assertFailed();
+    }
+
     /** @return iterable<string, array{string}> */
     public static function badTimeouts(): iterable
     {

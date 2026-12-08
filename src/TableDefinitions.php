@@ -8,9 +8,10 @@ use Dynoxide\Laravel\Exception\ConfigException;
 use Illuminate\Contracts\Config\Repository;
 
 /**
- * The DynamoDB tables an app's config needs: one for each `dynamodb` cache
- * store, and one for a `dynamodb` failed-job store. Sessions on DynamoDB go
- * through a cache store, so they need no table of their own.
+ * The DynamoDB tables an app needs: one for each `dynamodb` cache store, one
+ * for a `dynamodb` failed-job store, and those the app declares in the
+ * schema file `dynoxide.schema` names. Sessions on DynamoDB go through a
+ * cache store, so they need no table of their own.
  *
  * A `dynamodb` store with no table is skipped unless the app uses it (as
  * the default store, the rate limiter's, the session store, or behind a
@@ -20,14 +21,19 @@ use Illuminate\Contracts\Config\Repository;
 final class TableDefinitions
 {
     /**
-     * @param array<string, array{source: string, keySchema: list<array{AttributeName: string, KeyType: string}>}> $tables
-     *        keyed by table name, in the order the config names them
+     * @param array<string, array{source: string, declared: bool, input: array<string, mixed>}> $tables
+     *        keyed by table name, in the order the config names them, then the schema file
      */
     private function __construct(private readonly array $tables)
     {
     }
 
-    public static function fromConfig(Repository $config): self
+    /**
+     * @param string|null $basePath what a relative `dynoxide.schema` path is
+     *        relative to, usually the app's base path. Without one it is
+     *        relative to the working directory.
+     */
+    public static function fromConfig(Repository $config, ?string $basePath = null): self
     {
         $tables = [];
         $inUse = CacheStoresInUse::names($config);
@@ -46,17 +52,27 @@ final class TableDefinitions
                 throw new ConfigException("{$path}.attributes.key must be a non-empty string.");
             }
 
-            self::add($tables, self::tableName($store, $path), $path, [
+            self::add($tables, $path, false, self::stringKeyedTable(self::tableName($store, $path), [
                 ['AttributeName' => $key, 'KeyType' => 'HASH'],
-            ]);
+            ]));
         }
 
         $failed = $config->get('queue.failed');
         if (is_array($failed) && ($failed['driver'] ?? null) === 'dynamodb') {
-            self::add($tables, self::tableName($failed, 'queue.failed'), 'queue.failed', [
+            self::add($tables, 'queue.failed', false, self::stringKeyedTable(self::tableName($failed, 'queue.failed'), [
                 ['AttributeName' => 'application', 'KeyType' => 'HASH'],
                 ['AttributeName' => 'uuid', 'KeyType' => 'RANGE'],
-            ]);
+            ]));
+        }
+
+        $schema = $config->get('dynoxide.schema');
+        if ($schema !== null && $schema !== '') {
+            if (!is_string($schema)) {
+                throw new ConfigException('dynoxide.schema must be the path of a schema file, but it is ' . get_debug_type($schema) . '.');
+            }
+            foreach (SchemaFile::read(self::resolve($schema, $basePath)) as $source => $input) {
+                self::add($tables, $source, true, $input);
+            }
         }
 
         return new self($tables);
@@ -68,11 +84,34 @@ final class TableDefinitions
     }
 
     /**
+     * Whether the app declares tables of its own in a schema file.
+     */
+    public function declaresTables(): bool
+    {
+        foreach ($this->tables as $table) {
+            if ($table['declared']) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * @return list<string>
      */
     public function names(): array
     {
         return array_keys($this->tables);
+    }
+
+    /**
+     * Where each table's definition came from: a config path such as
+     * `cache.stores.dynamodb`, or the schema file.
+     */
+    public function source(string $table): ?string
+    {
+        return $this->tables[$table]['source'] ?? null;
     }
 
     /**
@@ -82,18 +121,7 @@ final class TableDefinitions
      */
     public function toCreateTableInputs(): array
     {
-        $inputs = [];
-
-        foreach ($this->tables as $name => $table) {
-            $inputs[] = [
-                'TableName' => $name,
-                'KeySchema' => $table['keySchema'],
-                'AttributeDefinitions' => self::attributeDefinitions($table['keySchema']),
-                'BillingMode' => 'PAY_PER_REQUEST',
-            ];
-        }
-
-        return $inputs;
+        return array_values(array_map(static fn (array $table): array => $table['input'], $this->tables));
     }
 
     /**
@@ -104,18 +132,72 @@ final class TableDefinitions
      */
     public function toSchemaJson(): array
     {
-        $schema = [];
+        return array_map(static function (array $input): array {
+            $table = $input;
+            unset($table['BillingMode'], $table['TableClass']);
+            $table['BillingModeSummary'] = ['BillingMode' => $input['BillingMode']];
+            if (isset($input['TableClass'])) {
+                $table['TableClassSummary'] = ['TableClass' => $input['TableClass']];
+            }
 
-        foreach ($this->tables as $name => $table) {
-            $schema[] = ['Table' => [
-                'TableName' => $name,
-                'KeySchema' => $table['keySchema'],
-                'AttributeDefinitions' => self::attributeDefinitions($table['keySchema']),
-                'BillingModeSummary' => ['BillingMode' => 'PAY_PER_REQUEST'],
-            ]];
+            return ['Table' => $table];
+        }, $this->toCreateTableInputs());
+    }
+
+    /**
+     * What has to match between two definitions of one table for items to
+     * mean the same in both: the key attributes with their roles and types,
+     * and each index's name and key. Takes a CreateTable input or the Table
+     * of a DescribeTable response. Projections, streams and billing aren't
+     * compared: a difference there doesn't change what an item's key is.
+     *
+     * @param array<array-key, mixed> $table
+     * @return array{key: list<string>, indexes: array<string, list<string>>}
+     */
+    public static function keyShape(array $table): array
+    {
+        $types = [];
+        foreach ((array) ($table['AttributeDefinitions'] ?? []) as $definition) {
+            if (is_array($definition)) {
+                $types[(string) ($definition['AttributeName'] ?? '')] = (string) ($definition['AttributeType'] ?? '');
+            }
+        }
+        $describe = static function (mixed $keySchema) use ($types): array {
+            $parts = [];
+            foreach ((array) $keySchema as $key) {
+                if (is_array($key)) {
+                    $name = (string) ($key['AttributeName'] ?? '');
+                    $parts[] = "{$name} {$key['KeyType']}" . (isset($types[$name]) && $types[$name] !== '' ? " ({$types[$name]})" : '');
+                }
+            }
+
+            return $parts;
+        };
+
+        $indexes = [];
+        foreach (['GlobalSecondaryIndexes', 'LocalSecondaryIndexes'] as $kind) {
+            foreach ((array) ($table[$kind] ?? []) as $index) {
+                if (is_array($index)) {
+                    $indexes[(string) ($index['IndexName'] ?? '')] = $describe($index['KeySchema'] ?? []);
+                }
+            }
+        }
+        ksort($indexes);
+
+        return ['key' => $describe($table['KeySchema'] ?? []), 'indexes' => $indexes];
+    }
+
+    /**
+     * @param array{key: list<string>, indexes: array<string, list<string>>} $shape
+     */
+    public static function describeKeyShape(array $shape): string
+    {
+        $text = implode(', ', $shape['key']);
+        foreach ($shape['indexes'] as $name => $key) {
+            $text .= "; index {$name} on " . implode(', ', $key);
         }
 
-        return $schema;
+        return $text;
     }
 
     /**
@@ -135,54 +217,70 @@ final class TableDefinitions
     }
 
     /**
-     * @param array<string, array{source: string, keySchema: list<array{AttributeName: string, KeyType: string}>}> $tables
+     * A table for one of Laravel's drivers. Every key attribute is a string:
+     * Laravel writes cache keys, application names and job UUIDs as `S`.
+     *
      * @param list<array{AttributeName: string, KeyType: string}> $keySchema
+     * @return array<string, mixed>
      */
-    private static function add(array &$tables, string $name, string $source, array $keySchema): void
+    private static function stringKeyedTable(string $name, array $keySchema): array
     {
+        return [
+            'TableName' => $name,
+            'KeySchema' => $keySchema,
+            'AttributeDefinitions' => array_map(
+                static fn (array $key): array => ['AttributeName' => $key['AttributeName'], 'AttributeType' => 'S'],
+                $keySchema,
+            ),
+            'BillingMode' => 'PAY_PER_REQUEST',
+        ];
+    }
+
+    /**
+     * Two sources may name one table if its keys agree. A declared table's
+     * definition is kept over one of Laravel's, since it carries the indexes
+     * and stream settings the app relies on.
+     *
+     * @param array<string, array{source: string, declared: bool, input: array<string, mixed>}> $tables
+     * @param array<string, mixed> $input
+     */
+    private static function add(array &$tables, string $source, bool $declared, array $input): void
+    {
+        /** @var string $name */
+        $name = $input['TableName'];
         $existing = $tables[$name] ?? null;
 
         if ($existing === null) {
-            $tables[$name] = ['source' => $source, 'keySchema' => $keySchema];
+            $tables[$name] = ['source' => $source, 'declared' => $declared, 'input' => $input];
 
             return;
         }
 
-        if ($existing['keySchema'] !== $keySchema) {
+        $existingShape = self::keyShape($existing['input']);
+        $shape = self::keyShape($input);
+        if ($existingShape['key'] !== $shape['key']) {
             throw new ConfigException(sprintf(
                 '%s and %s both use the DynamoDB table "%s" but with different keys (%s and %s). Give one of them its own table.',
                 $existing['source'],
                 $source,
                 $name,
-                self::describeKey($existing['keySchema']),
-                self::describeKey($keySchema),
+                self::describeKeyShape($existingShape),
+                self::describeKeyShape($shape),
             ));
+        }
+
+        if ($declared && !$existing['declared']) {
+            $tables[$name] = ['source' => $source, 'declared' => true, 'input' => $input];
         }
     }
 
-    /**
-     * Every key attribute is a string: Laravel writes cache keys, application
-     * names and job UUIDs as `S`.
-     *
-     * @param list<array{AttributeName: string, KeyType: string}> $keySchema
-     * @return list<array{AttributeName: string, AttributeType: string}>
-     */
-    private static function attributeDefinitions(array $keySchema): array
+    private static function resolve(string $path, ?string $basePath): string
     {
-        return array_map(
-            static fn (array $key): array => ['AttributeName' => $key['AttributeName'], 'AttributeType' => 'S'],
-            $keySchema,
-        );
-    }
+        $absolute = str_starts_with($path, '/') || str_starts_with($path, '\\') || preg_match('/^[A-Za-z]:[\\\\\/]/', $path) === 1;
+        if ($absolute || $basePath === null) {
+            return $path;
+        }
 
-    /**
-     * @param list<array{AttributeName: string, KeyType: string}> $keySchema
-     */
-    private static function describeKey(array $keySchema): string
-    {
-        return implode(', ', array_map(
-            static fn (array $key): string => "{$key['AttributeName']} {$key['KeyType']}",
-            $keySchema,
-        ));
+        return rtrim($basePath, '/\\') . DIRECTORY_SEPARATOR . $path;
     }
 }
