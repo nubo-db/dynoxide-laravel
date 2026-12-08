@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-08
+
 Needs `nubo-db/dynoxide` 1.9.0.1 or later, which empties tables for the trait.
 
 ### Added
