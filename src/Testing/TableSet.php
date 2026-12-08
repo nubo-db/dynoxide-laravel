@@ -37,14 +37,21 @@ final class TableSet
     {
     }
 
-    /**
-     * A client that waits at most two seconds to connect and thirty for an
-     * answer, so a server that stops answering fails the test rather than
-     * hanging the run.
-     */
     public static function clientFor(Server $server): DynamoDbClient
     {
-        return new DynamoDbClient($server->clientConfig() + ['http' => ['connect_timeout' => 2, 'timeout' => 30]]);
+        return new DynamoDbClient(self::clientConfig($server));
+    }
+
+    /**
+     * The server's client settings with a two-second connect timeout and a
+     * thirty-second answer timeout, so a server that stops answering fails
+     * the test rather than hanging the run.
+     *
+     * @return array<string, mixed>
+     */
+    public static function clientConfig(Server $server): array
+    {
+        return $server->clientConfig() + ['http' => ['connect_timeout' => 2, 'timeout' => 30]];
     }
 
     /**
@@ -110,9 +117,12 @@ final class TableSet
         while (true) {
             $described = $this->client->describeTable(['TableName' => $table])['Table'] ?? [];
             $status = $described['TableStatus'] ?? null;
-            foreach ($described['GlobalSecondaryIndexes'] ?? [] as $index) {
-                if ($status === 'ACTIVE' && ($index['IndexStatus'] ?? 'ACTIVE') !== 'ACTIVE') {
-                    $status = "{$index['IndexStatus']} (index {$index['IndexName']})";
+            if ($status === 'ACTIVE') {
+                foreach ($described['GlobalSecondaryIndexes'] ?? [] as $index) {
+                    if (($index['IndexStatus'] ?? 'ACTIVE') !== 'ACTIVE') {
+                        $status = "{$index['IndexStatus']} (index {$index['IndexName']})";
+                        break;
+                    }
                 }
             }
             if ($status === 'ACTIVE') {

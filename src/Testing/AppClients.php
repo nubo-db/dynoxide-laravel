@@ -10,9 +10,10 @@ use Aws\DynamoDbStreams\DynamoDbStreamsClient;
 use Aws\Sdk;
 use Dynoxide\Laravel\Exception\ConfigException;
 use Dynoxide\Server;
+use GuzzleHttp\Psr7\Uri;
+use GuzzleHttp\Psr7\UriNormalizer;
 use Illuminate\Contracts\Foundation\Application;
 use Mockery\MockInterface;
-use Psr\Http\Message\UriInterface;
 
 /**
  * The DynamoDB clients an app binds in its own container: pointing them at
@@ -95,16 +96,14 @@ final class AppClients
     }
 
     /**
-     * The server's settings, and the timeouts the trait's own client uses,
-     * so a server that stops answering fails the test rather than hanging
-     * it. The app's own http and retries settings can't be read back from a
-     * client, so they aren't kept.
+     * The settings the trait's own client uses. The app's own http and
+     * retries settings can't be read back from a client, so they aren't kept.
      *
      * @return array<string, mixed>
      */
     private static function config(Server $server): array
     {
-        return $server->clientConfig() + ['http' => ['connect_timeout' => 2, 'timeout' => 30]];
+        return TableSet::clientConfig($server);
     }
 
     /**
@@ -125,7 +124,7 @@ final class AppClients
         };
 
         foreach ($endpoints as $which => $endpoint) {
-            if (self::normalise($endpoint) === self::normalise($server->endpoint)) {
+            if (UriNormalizer::isEquivalent($endpoint, new Uri($server->endpoint))) {
                 continue;
             }
 
@@ -156,20 +155,4 @@ final class AppClients
         return !$client instanceof AwsClient && !$client instanceof Sdk;
     }
 
-    /**
-     * The scheme, host, port and path, with the scheme's default port filled
-     * in and any trailing slash dropped, so equal endpoints written
-     * differently compare equal.
-     */
-    private static function normalise(UriInterface|string $endpoint): string
-    {
-        $parts = parse_url((string) $endpoint);
-        if ($parts === false || !isset($parts['host'])) {
-            return (string) $endpoint;
-        }
-        $scheme = strtolower($parts['scheme'] ?? 'http');
-        $port = $parts['port'] ?? ($scheme === 'https' ? 443 : 80);
-
-        return sprintf('%s://%s:%d%s', $scheme, strtolower($parts['host']), $port, rtrim($parts['path'] ?? '', '/'));
-    }
 }

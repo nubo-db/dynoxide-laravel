@@ -132,6 +132,7 @@ final class SchemaFileTest extends PHPUnitTestCase
         yield 'missing' => ['missing.json', "doesn't exist"];
         yield 'not JSON' => ['invalid.json', "isn't valid JSON"];
         yield 'no table name' => ['no-table-name.json', 'with a TableName'];
+        yield 'a table named twice' => ['duplicate.json', 'names the table "orders" more than once'];
     }
 
     #[DataProvider('badFiles')]

@@ -258,7 +258,7 @@ final class TableDefinitions
 
         $existingShape = self::keyShape($existing['input']);
         $shape = self::keyShape($input);
-        if ($existingShape['key'] !== $shape['key'] || ($existing['declared'] && $declared && $existingShape !== $shape)) {
+        if ($existingShape['key'] !== $shape['key']) {
             throw new ConfigException(sprintf(
                 '%s and %s both use the DynamoDB table "%s" but with different keys (%s and %s). Give one of them its own table.',
                 $existing['source'],

@@ -43,6 +43,7 @@ final class SchemaFile
 
         $entries = is_array($decoded) && array_is_list($decoded) ? $decoded : [$decoded];
         $tables = [];
+        $seen = [];
         foreach ($entries as $i => $entry) {
             $table = is_array($entry) ? ($entry['Table'] ?? null) : null;
             $name = is_array($table) ? ($table['TableName'] ?? null) : null;
@@ -53,6 +54,10 @@ final class SchemaFile
                 );
             }
 
+            if (isset($seen[$name])) {
+                throw new ConfigException("The schema file {$path} names the table \"{$name}\" more than once.");
+            }
+            $seen[$name] = true;
             $tables["the schema file {$path} (table \"{$name}\")"] = self::toCreateTable($table);
         }
 
@@ -66,13 +71,12 @@ final class SchemaFile
     public static function toCreateTable(array $table): array
     {
         $billingMode = $table['BillingMode'] ?? $table['BillingModeSummary']['BillingMode'] ?? null;
-        $billingFromSummary = !isset($table['BillingMode']) && $billingMode !== null;
         $throughput = self::throughput($table['ProvisionedThroughput'] ?? null);
         // An on-demand table's description still carries zeroed throughput,
         // on the table and on each index, which CreateTable refuses. A file
         // that names the billing mode itself keeps what it says, and fails
         // the way CreateTable would.
-        $dropThroughput = $billingFromSummary && $billingMode === 'PAY_PER_REQUEST';
+        $dropThroughput = !isset($table['BillingMode']) && $billingMode === 'PAY_PER_REQUEST';
         if ($billingMode === null) {
             $billingMode = $throughput === null ? 'PAY_PER_REQUEST' : 'PROVISIONED';
         }
@@ -93,25 +97,14 @@ final class SchemaFile
             $input['ProvisionedThroughput'] = $throughput;
         }
 
-        $gsis = [];
-        foreach ((array) ($table['GlobalSecondaryIndexes'] ?? []) as $index) {
-            if (!is_array($index)) {
-                continue;
+        foreach (['GlobalSecondaryIndexes', 'LocalSecondaryIndexes'] as $kind) {
+            $indexes = array_values(array_map(
+                static fn (array $index): array => self::index($index, $dropThroughput),
+                array_filter((array) ($table[$kind] ?? []), 'is_array'),
+            ));
+            if ($indexes !== []) {
+                $input[$kind] = $indexes;
             }
-            $gsi = self::index($index);
-            $indexThroughput = self::throughput($index['ProvisionedThroughput'] ?? null);
-            if ($indexThroughput !== null && !$dropThroughput) {
-                $gsi['ProvisionedThroughput'] = $indexThroughput;
-            }
-            $gsis[] = $gsi;
-        }
-        if ($gsis !== []) {
-            $input['GlobalSecondaryIndexes'] = $gsis;
-        }
-
-        $lsis = array_values(array_map(self::index(...), array_filter((array) ($table['LocalSecondaryIndexes'] ?? []), 'is_array')));
-        if ($lsis !== []) {
-            $input['LocalSecondaryIndexes'] = $lsis;
         }
 
         $stream = $table['StreamSpecification'] ?? null;
@@ -129,10 +122,13 @@ final class SchemaFile
     }
 
     /**
+     * A secondary index, with its throughput unless that's being dropped.
+     * Local indexes carry none.
+     *
      * @param array<array-key, mixed> $index
      * @return array<string, mixed>
      */
-    private static function index(array $index): array
+    private static function index(array $index, bool $dropThroughput): array
     {
         $projection = (array) ($index['Projection'] ?? []);
         $copied = ['ProjectionType' => (string) ($projection['ProjectionType'] ?? 'ALL')];
@@ -140,11 +136,17 @@ final class SchemaFile
             $copied['NonKeyAttributes'] = array_values(array_map('strval', (array) $projection['NonKeyAttributes']));
         }
 
-        return [
+        $copiedIndex = [
             'IndexName' => (string) ($index['IndexName'] ?? ''),
             'KeySchema' => self::keySchema($index['KeySchema'] ?? []),
             'Projection' => $copied,
         ];
+        $throughput = self::throughput($index['ProvisionedThroughput'] ?? null);
+        if ($throughput !== null && !$dropThroughput) {
+            $copiedIndex['ProvisionedThroughput'] = $throughput;
+        }
+
+        return $copiedIndex;
     }
 
     /**
