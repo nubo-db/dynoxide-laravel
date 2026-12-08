@@ -146,10 +146,25 @@ final class ServeCommandTest extends PHPUnitTestCase
         $this->assertStringNotContainsString('Dynoxide running on', $process->getOutput());
     }
 
+    public function test_the_tables_the_schema_file_declares_exist_with_their_indexes_and_stream(): void
+    {
+        $port = self::freePort();
+        $this->serve(['--port' => $port], ['DYNOXIDE_SCHEMA' => (string) realpath(__DIR__ . '/Fixtures/schemas/mixed.json')]);
+
+        $this->assertContains('records', self::tableNames($port));
+        $records = self::client($port)->describeTable(['TableName' => 'records'])['Table'];
+        $this->assertSame(['gsi1', 'gsi2'], array_column($records['GlobalSecondaryIndexes'], 'IndexName'));
+        $this->assertSame([['AttributeName' => 'pk', 'KeyType' => 'HASH'], ['AttributeName' => 'sk', 'KeyType' => 'RANGE']], $records['KeySchema']);
+        $this->assertSame('NEW_AND_OLD_IMAGES', $records['StreamSpecification']['StreamViewType']);
+    }
+
     public function test_no_tables_starts_without_the_apps_tables(): void
     {
         $port = self::freePort();
-        $this->serve(['--port' => $port, '--no-tables' => true], ['QUEUE_FAILED_DRIVER' => 'dynamodb']);
+        $this->serve(['--port' => $port, '--no-tables' => true], [
+            'QUEUE_FAILED_DRIVER' => 'dynamodb',
+            'DYNOXIDE_SCHEMA' => (string) realpath(__DIR__ . '/Fixtures/schemas/mixed.json'),
+        ]);
 
         $this->assertSame([], self::tableNames($port));
     }
