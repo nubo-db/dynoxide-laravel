@@ -15,6 +15,7 @@ use Dynoxide\Server;
 use GuzzleHttp\Psr7\Uri;
 use GuzzleHttp\Psr7\UriNormalizer;
 use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Foundation\Application as FoundationApplication;
 use Illuminate\Support\Facades\Facade;
 use Mockery\MockInterface;
 use PHPUnit\Framework\MockObject\Stub;
@@ -45,6 +46,12 @@ final class AppClients
             return;
         }
         foreach (self::ABSTRACTS as $abstract) {
+            // A deferred provider's alias doesn't exist until it's loaded, and
+            // an extender stored before that sits under a name nothing
+            // resolves.
+            if ($app instanceof FoundationApplication && $app->isDeferredService($abstract)) {
+                $app->loadDeferredProvider($abstract);
+            }
             if ($app->bound($abstract)) {
                 $app->extend($abstract, static fn (mixed $client): mixed => self::replace($client, $server));
             }
@@ -65,18 +72,24 @@ final class AppClients
      */
     public static function guard(Application $app, Server $server, bool $replacesClients = true): void
     {
-        foreach (self::ABSTRACTS as $abstract) {
-            $app->afterResolving($abstract, static function (mixed $client) use ($app, $server, $replacesClients): void {
-                try {
-                    self::check(self::nameOf($app, $client), $client, $server, $replacesClients);
-                } catch (\Throwable $e) {
-                    // A shared client is cached before this runs, so it would
-                    // be handed out unchecked next time.
-                    self::forget($app, $client);
+        // One callback for every resolution, matched by type here: one
+        // registered for an abstract is filed under its alias, which nothing
+        // of another name matches.
+        $app->afterResolving(static function (mixed $client) use ($app, $server, $replacesClients): void {
+            if (!$client instanceof DynamoDbClient && !$client instanceof DynamoDbStreamsClient && !$client instanceof Sdk) {
+                return;
+            }
+            try {
+                self::check(self::nameOf($app, $client), $client, $server, $replacesClients);
+            } catch (\Throwable $e) {
+                // A shared client is cached before this runs, so it would be
+                // handed out unchecked next time.
+                self::forget($app, $client);
 
-                    throw $e;
-                }
-            });
+                throw $e;
+            }
+        });
+        foreach (self::ABSTRACTS as $abstract) {
             // A non-shared binding boot() resolved is built again here, and
             // the callback above checks it.
             if ($app->resolved($abstract) && $app->bound($abstract)) {
@@ -123,11 +136,39 @@ final class AppClients
                 ? ['dynamodb', DynamoDbException::class]
                 : ['streams.dynamodb', DynamoDbStreamsException::class];
             $class = $client::class;
+            if (!self::takesSettingsAlone($class)) {
+                throw new ConfigException(sprintf(
+                    "The app's DynamoDB client is a %s, whose constructor takes more than the SDK's settings, so the "
+                    . 'UsesDynoxide trait can\'t rebuild it pointed at the server. Return false from '
+                    . 'dynoxideReplacesClients() and build it from dynoxideServer()->clientConfig() in the test.',
+                    $class,
+                ));
+            }
 
             return new $class(TableSet::clientConfig($server) + ['service' => $service, 'exception_class' => $exception]);
         }
 
         return $client;
+    }
+
+    /**
+     * Whether the class can be built from the settings array alone, as the
+     * SDK's own clients are.
+     *
+     * @param class-string $class
+     */
+    private static function takesSettingsAlone(string $class): bool
+    {
+        $constructor = (new \ReflectionClass($class))->getConstructor();
+        if ($constructor === null || $constructor->getDeclaringClass()->getName() === AwsClient::class) {
+            return true;
+        }
+        $first = $constructor->getParameters()[0] ?? null;
+        $type = $first?->getType();
+
+        return $first !== null
+            && $constructor->getNumberOfRequiredParameters() <= 1
+            && ($type === null || ($type instanceof \ReflectionNamedType && $type->getName() === 'array'));
     }
 
     /**

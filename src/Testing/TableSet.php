@@ -175,6 +175,9 @@ final class TableSet
      */
     public function empty(Server $server): void
     {
+        // Until the reset finishes, the next test mustn't assume the tables
+        // are empty.
+        $this->mayHoldItems = true;
         // A table a test deleted is passed over, and the next set-up creates
         // it again.
         foreach ($server->emptyTables(array_keys($this->tables)) as $missing) {

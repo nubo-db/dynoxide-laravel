@@ -12,6 +12,8 @@ use Dynoxide\Laravel\Testing\AppClients;
 use Dynoxide\Laravel\Testing\UsesDynoxide;
 use Dynoxide\Laravel\Tests\Fixtures\AppDynamoDb;
 use Dynoxide\Laravel\Tests\Fixtures\AppDynamoDbClient;
+use Dynoxide\Laravel\Tests\Fixtures\DeferredAwsProvider;
+use Dynoxide\Laravel\Tests\Fixtures\TracedDynamoDbClient;
 use Illuminate\Foundation\Application;
 use Mockery\MockInterface;
 use PHPUnit\Framework\MockObject\Stub;
@@ -51,6 +53,7 @@ final class AppClientsTest extends TestCase
         'test_a_client_bound_but_never_resolved_is_not_resolved_to_check_it' => 'bindASingleton',
         'test_a_facade_used_in_boot_reaches_dynoxide' => 'useAFacadeInBoot',
         'test_opted_out_an_sdk_or_streams_client_pointing_elsewhere_is_refused' => 'bindAnSdkAndAStreamsClient',
+        'test_with_the_sdk_aliased_another_sdk_pointing_elsewhere_is_refused' => 'bindAnSdkAsAwsAndAnother',
     ];
 
     private const OPTED_OUT = [
@@ -314,6 +317,48 @@ final class AppClientsTest extends TestCase
     }
 
     /**
+     * Aliasing an abstract to a name, as `aws/aws-sdk-php-laravel` does,
+     * mustn't stop the check on a client of that type under another name.
+     */
+    public function test_with_the_sdk_aliased_another_sdk_pointing_elsewhere_is_refused(): void
+    {
+        $this->expectException(ConfigException::class);
+        $this->expectExceptionMessage("The app's Aws\\Sdk that the container built (its DynamoDB client) points at " . self::NOWHERE);
+
+        $this->app->make('aws.other');
+    }
+
+    /**
+     * A deferred provider's alias doesn't exist until the Sdk is first
+     * asked for, after the set-up.
+     */
+    public function test_an_sdk_a_deferred_provider_binds_and_aliases_is_replaced(): void
+    {
+        $this->app->addDeferredServices(['aws' => DeferredAwsProvider::class, Sdk::class => DeferredAwsProvider::class]);
+        AppClients::pointAt($this->app, $this->dynoxideServer());
+        AppClients::guard($this->app, $this->dynoxideServer());
+
+        $sdk = $this->app->make('aws');
+
+        $this->assertSame($this->dynoxideServer()->endpoint, (string) $sdk->createDynamoDb()->getEndpoint());
+        $this->assertSame($sdk, $this->app->make(Sdk::class));
+    }
+
+    /**
+     * A subclass whose constructor takes more than the settings can't be
+     * rebuilt, so the set-up says what to do instead.
+     */
+    public function test_a_subclass_with_a_constructor_of_its_own_fails_the_set_up_saying_why(): void
+    {
+        $this->app->instance(DynamoDbClient::class, new TracedDynamoDbClient(['region' => 'eu-west-2', 'version' => 'latest'], new \stdClass()));
+
+        $this->expectException(ConfigException::class);
+        $this->expectExceptionMessage(TracedDynamoDbClient::class . ', whose constructor takes more than the SDK\'s settings');
+
+        AppClients::pointAt($this->app, $this->dynoxideServer());
+    }
+
+    /**
      * An endpoint written with a trailing slash or its scheme's default port
      * is the same endpoint.
      */
@@ -430,6 +475,17 @@ final class AppClientsTest extends TestCase
             'credentials' => ['key' => 'app', 'secret' => 'app'],
             'S3' => ['endpoint' => 'http://s3.example.test'],
             'DynamoDb' => ['endpoint' => self::NOWHERE, 'region' => 'eu-west-3'],
+        ]));
+    }
+
+    private function bindAnSdkAsAwsAndAnother(Application $app): void
+    {
+        $this->bindAnSdkAsAws($app);
+        $app->bind('aws.other', static fn (): Sdk => new Sdk([
+            'region' => 'eu-west-2',
+            'version' => 'latest',
+            'credentials' => ['key' => 'app', 'secret' => 'app'],
+            'endpoint' => self::NOWHERE,
         ]));
     }
 

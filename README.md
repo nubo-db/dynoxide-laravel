@@ -210,7 +210,10 @@ instance `boot()` already resolved is replaced too, and so is one a facade
 fetched there. For `Aws\Sdk`, only the
 `DynamoDb` and `DynamoDbStreams` sections change, so S3, SQS and the rest keep
 their settings. An app's own subclass of `DynamoDbClient` is rebuilt as that
-subclass. Nothing is bound that your app didn't bind, and test doubles (Mockery
+subclass, if its constructor takes the SDK's settings array alone; one that
+needs more fails the test, so build it from `dynoxideServer()->clientConfig()`
+and return `false` from `dynoxideReplacesClients()`. A subclass of `Aws\Sdk`
+comes back as a plain `Aws\Sdk`. Nothing is bound that your app didn't bind, and test doubles (Mockery
 mocks and PHPUnit mocks and stubs) are left alone.
 
 Then any DynamoDB client the container builds, under whatever name, must

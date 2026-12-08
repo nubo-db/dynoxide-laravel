@@ -9,6 +9,8 @@ use Aws\DynamoDb\DynamoDbClient;
 use Aws\DynamoDb\Exception\DynamoDbException;
 use Aws\MockHandler;
 use Aws\Result;
+use Dynoxide\Dynoxide;
+use Dynoxide\Exception\TableResetException;
 use Dynoxide\Laravel\TableDefinitions;
 use Dynoxide\Laravel\Testing\TableSet;
 use Illuminate\Config\Repository;
@@ -202,6 +204,28 @@ final class TableSetTest extends PHPUnitTestCase
         $tables->create(self::declared());
 
         $this->assertSame(['CreateTable', 'DescribeTable', 'DescribeTable'], $this->sent);
+    }
+
+    /**
+     * A reset that fails leaves items behind, so the next test that resets
+     * tries again before it starts rather than running on them.
+     */
+    public function test_after_a_failed_reset_the_next_test_empties_the_tables_first(): void
+    {
+        $server = Dynoxide::start(['binary' => getenv('DYNOXIDE_BINARY') ?: null, 'log' => static function (): void {}]);
+        $tables = new TableSet(TableSet::clientFor($server));
+        $tables->create(self::definitions());
+        $tables->startTest(true, $server);
+        $server->stop();
+
+        try {
+            $tables->empty($server);
+            $this->fail('expected the reset to fail');
+        } catch (TableResetException) {
+        }
+
+        $this->expectException(TableResetException::class);
+        $tables->startTest(true, $server);
     }
 
     /**
